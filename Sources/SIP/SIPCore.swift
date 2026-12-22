@@ -1395,13 +1395,16 @@ public final class RTPSession {
             if a.contains("не звон") || a.contains("не перезвон") || a.contains("не оставля") || a.contains("удалите") {
                 return a
             }
-            if !b.isEmpty && (b.contains("не звон") || b.contains("не перезвон") || b.contains("не оставля")) {
+            if !b.isEmpty && (b.contains("не звон") || b.contains("не перезвон") || b.contains("не оставля") || b.contains("удалите")) {
                 return b
             }
-            if !b.isEmpty && (b.split(separator: " ").count >= 3 || a.isEmpty || a.contains("[unk]") || !regionOf(b).isEmpty) {
+            let nb = " " + normalizeSecurityASR(b) + " "
+            let hasDomainTerm = [" ктс ", " ос ", " опс ", " гбр ", " скуд ", " кп ", " мессенджер ", " тревож", " сигнал", " камер", " руковод", " управля", " дорог", " подум", " уже есть", " не надо", " не нуж", " не интерес"]
+                .contains { nb.contains($0) }
+            if !b.isEmpty && (hasDomainTerm || b.split(separator: " ").count >= 2 || a.isEmpty || a.contains("[unk]") || !regionOf(b).isEmpty) {
                 return b
             }
-            return a
+            return a.isEmpty ? b : a
         }
 
         let listenDeadline = Date().addingTimeInterval(14.0)

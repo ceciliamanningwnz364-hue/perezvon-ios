@@ -9,14 +9,71 @@ permissions:
   contents: write
 
 jobs:
+  synth-voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Piper binary & Russian neural voice models
+        uses: actions/cache@v4
+        with:
+          path: build/piper-cache
+          key: neva-piper-models-v1
+
+      - name: Cache synthesized NEVA 5.0 voices (8kHz PCM + 22.05kHz HD M4A)
+        id: voices-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            voices
+            voices_hd
+          key: neva-voices-v5-${{ hashFiles('Sources/Core/Scenario.swift', 'scripts/synth_voices.py') }}
+
+      - name: Synthesize 62 steps x 3 Russian neural voices with emotional prosody
+        if: steps.voices-cache.outputs.cache-hit != 'true'
+        run: |
+          set +e
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          rm -rf voices voices_hd
+          python3 scripts/synth_voices.py > synth.log 2>&1
+          rc=$?
+          cat synth.log
+          if [ $rc -ne 0 ]; then
+            tail -n 40 synth.log | python3 -c "import sys; s=sys.stdin.read()[:3800]; print('::error title=Voice synthesis failed::' + s.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
+            exit $rc
+          fi
+
+      - name: Upload synthesized voice bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: neva-voices-v5
+          path: |
+            voices
+            voices_hd
+          retention-days: 1
+
   build-ipa:
+    needs: synth-voices
     runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache downloaded models and frameworks
+      - name: Replace repo voices with freshly synthesized NEVA 5.0 PCM + HD M4A voices
+        run: rm -rf voices voices_hd
+
+      - name: Download synthesized voice bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: neva-voices-v5
+          path: .
+
+      - name: Cache downloaded iOS models and frameworks
         uses: actions/cache@v4
         with:
           path: |
@@ -43,7 +100,7 @@ jobs:
           cat build.log
           if [ $rc -ne 0 ]; then
             {
-              grep -E "error:|ld:|undefined|fatal:" build.log | head -n 40
+              grep -E "error:|ld:|undefined|fatal:|FAIL " build.log | head -n 40
               echo "--- TAIL ---"
               tail -n 25 build.log
             } | python3 -c "import sys; s=sys.stdin.read()[:3800]; print('::error title=Build failed::' + s.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
@@ -59,17 +116,17 @@ jobs:
             build/NEVA-Swift-iPhone.sha256
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release v5.0.0-swift
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v4.0.0-swift"
-          NOTES="Нативная версия НЕВА 4.0 для iPhone, полностью переписанная на Swift + SwiftUI (с C++ мостом для ONNX Runtime и C API Vosk). Без Go, WebView, JavaScript, HTML/CSS и Python. Для iOS 16.4 и новее (подпись через Sideloadly / AltStore)."
+          TAG="v5.0.0-swift"
+          NOTES="НЕВА 5.0 Pro · Native Swift для iPhone (100% офлайн). Новое в 5.0: живое естественное приветствие без слов про ИИ + свободный редактор собственной стартовой речи; 62 реплики с эмоциональной интонацией (3 нейро-голоса 22.05 кГц HD + 8 кГц); понимание терминов КТС, ОС, ОПС, ГБР, СКУД, КП и выхода на ЛПР (Apple Neural Speech офлайн + расширенный Vosk + RuBERT Tiny2); 3 режима продаж и удержания (Мягкий / 50/50 / Агрессивный дожим до 4 ступеней); исправленная загрузка ЛЮБЫХ аудио/видео файлов (MP3, M4A, Диктофон, WAV, OGG/OPUS из Telegram/WhatsApp, MP4/MOV); HD клонирование голоса OpenVoice V2 (tau=0.22, VAD, усреднённый вектор, 22 кГц основа); обучение на ваших загруженных звонках с разделением Менеджер/Клиент. Для iOS 16.4+ (подпись через Sideloadly / AltStore)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 --clobber
           else
             gh release create "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 \
               --target "$GITHUB_SHA" \
-              --title "НЕВА 4.0 · Native Swift iPhone" \
+              --title "НЕВА 5.0 Pro · Native Swift iPhone" \
               --notes "$NOTES"
           fi

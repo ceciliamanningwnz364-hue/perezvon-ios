@@ -5,12 +5,17 @@ struct ScenarioView: View {
     @ObservedObject var vm: NevaViewModel
     @State private var showStepsDrawer = false
     @State private var showEditText = false
+    @State private var showEditIntroSheet = false
     @State private var showOwnTools = false
     @State private var showAudioImporter = false
     @State private var extraWordsText = ""
 
     private var currentStep: Step {
         vm.steps.indices.contains(vm.selectedStepIndex) ? vm.steps[vm.selectedStepIndex] : defaultScenario[0]
+    }
+
+    private var introStep: Step {
+        vm.steps.first { $0.id == "hello" } ?? defaultScenario[0]
     }
 
     private var isOwn: Bool {
@@ -22,6 +27,8 @@ struct ScenarioView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     statusBar
+                    salesModeCard
+                    customIntroCard
                     dashboardGrid
                     stepSelectorCard
                     detailCard
@@ -39,7 +46,7 @@ struct ScenarioView: View {
                         Circle()
                             .fill(vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger))
                             .frame(width: 8, height: 8)
-                        Text(vm.modelStatus == "Готово" ? "Речь готова" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Нет модели"))
+                        Text(vm.modelStatus == "Готово" ? (vm.appleSpeechAvailable ? "Apple + Vosk" : "Vosk готов") : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Нет модели"))
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                     }
@@ -65,9 +72,12 @@ struct ScenarioView: View {
             .sheet(isPresented: $showEditText) {
                 EditStepTextSheet(vm: vm, step: currentStep, stepIndex: vm.selectedStepIndex, isPresented: $showEditText)
             }
+            .sheet(isPresented: $showEditIntroSheet) {
+                EditStepTextSheet(vm: vm, step: introStep, stepIndex: 0, isPresented: $showEditIntroSheet)
+            }
             .fileImporter(
                 isPresented: $showAudioImporter,
-                allowedContentTypes: [.audio, .wav, .mp3],
+                allowedContentTypes: [.item],
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let u = urls.first {
@@ -100,11 +110,67 @@ struct ScenarioView: View {
         }
     }
 
+    private var salesModeCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Режим продаж и удержания")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text(vm.effectiveSettings.style == 0 ? "1 удержание" : (vm.effectiveSettings.style == 1 ? "2 удержания + КП" : "4 удержания (дожим)"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(NevaTheme.accent)
+            }
+            Picker("Стиль", selection: Binding(
+                get: { vm.effectiveSettings.style },
+                set: { vm.setSalesStyle($0) }
+            )) {
+                Text("Мягкий").tag(0)
+                Text("50/50").tag(1)
+                Text("Агрессивный").tag(2)
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var customIntroCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Стартовая речь", systemImage: "text.quote")
+                    .font(.subheadline.bold())
+                    .foregroundColor(NevaTheme.primary)
+                Spacer()
+                Button {
+                    showEditIntroSheet = true
+                } label: {
+                    Text("Написать свою")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(NevaTheme.primary)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
+                .disabled(vm.busy)
+            }
+            Text(introStep.text)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .lineLimit(3)
+        }
+        .padding(14)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
     private var dashboardGrid: some View {
         let items: [(String, String, Int)] = [
             ("Заявки", "\(vm.book.people.count)", 1),
             ("Звонки", "\(vm.book.journal.count)", 4),
-            ("Интерес", "\(vm.interestedPeople.count)", 4),
+            ("Обучено пар", "\(vm.book.learnedPairs.count)", 4),
             ("Голос", speakerNames[vm.currentSpeaker] ?? vm.currentSpeaker, 4),
         ]
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -169,7 +235,7 @@ struct ScenarioView: View {
         let durationSec = Int(ceil(vm.lengths[s.id] ?? 0))
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                StatusBadge(s.group, color: NevaTheme.accent)
+                StatusBadge(s.group, color: s.group == "Удержание" ? NevaTheme.gold : NevaTheme.accent)
                 Spacer()
                 Button {
                     showEditText = true
@@ -220,7 +286,7 @@ struct ScenarioView: View {
                 }
 
                 HStack {
-                    Text(vm.isRecordingStep ? "Идёт запись" : (isOwn ? "Своя запись" : "\(speakerNames[vm.currentSpeaker] ?? "") · \(s.title)"))
+                    Text(vm.isRecordingStep ? "Идёт запись" : (isOwn ? "Своя живая запись" : "\(speakerNames[vm.currentSpeaker] ?? "") · \(s.title)"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.white)
                     Spacer()
@@ -255,7 +321,7 @@ struct ScenarioView: View {
 
             // Own Recording Controls
             HStack {
-                Text(isOwn ? "Сейчас звучит ваша запись." : (vm.lengths[s.id] != nil ? "Нажмите на имя, чтобы послушать голос." : "Звук недоступен. Восстановите через «Изменить текст»."))
+                Text(isOwn ? "Сейчас звучит ваш живой голос." : (vm.lengths[s.id] != nil ? "Нажмите на имя, чтобы послушать голос." : "Звук недоступен. Нажмите «Изменить текст» → Сохранить."))
                     .font(.caption)
                     .foregroundColor(.secondary)
                 Spacer()
@@ -285,7 +351,7 @@ struct ScenarioView: View {
                     Button {
                         showAudioImporter = true
                     } label: {
-                        Label("Файл", systemImage: "square.and.arrow.up")
+                        Label("Любой файл", systemImage: "square.and.arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -297,7 +363,7 @@ struct ScenarioView: View {
                 }
 
                 if isOwn {
-                    Button("Вернуть системный голос") {
+                    Button("Вернуть голос из комплекта") {
                         vm.restoreFactoryForSelectedStep()
                     }
                     .font(.footnote.weight(.semibold))
@@ -332,27 +398,27 @@ struct ScenarioView: View {
             }
 
             // Extra trigger phrases
-            if !s.hints.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Слова клиента")
-                        .font(.subheadline.bold())
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Слова клиента для этой реплики")
+                    .font(.subheadline.bold())
+                if !s.hints.isEmpty {
                     Text("Например: \(s.hints).")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    HStack(spacing: 8) {
-                        TextField("Свои фразы через запятую", text: $extraWordsText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.subheadline)
-                        Button("Сохранить") {
-                            vm.saveExtraWords(id: s.id, words: extraWordsText)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(NevaTheme.surface)
-                        .foregroundColor(NevaTheme.primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                HStack(spacing: 8) {
+                    TextField("Свои фразы через запятую", text: $extraWordsText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.subheadline)
+                    Button("Сохранить") {
+                        vm.saveExtraWords(id: s.id, words: extraWordsText)
                     }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(NevaTheme.surface)
+                    .foregroundColor(NevaTheme.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
 
@@ -398,14 +464,16 @@ struct ScenarioView: View {
     private var logicHintCard: some View {
         let s = currentStep
         let msg: String
-        if s.group == "Ответ" {
+        if s.group == "Удержание" {
+            msg = "Срабатывает автоматически, когда клиент говорит «нет / не надо / не интересно». Число ступеней зависит от режима (Мягкий / 50/50 / Агрессивный)."
+        } else if s.group == "Ответ" {
             msg = "Этот ответ прозвучит перед уточняющим вопросом."
         } else if !s.end.isEmpty {
             msg = "Разговор завершится с результатом «\(s.end)»."
         } else if s.id == "retry" {
-            msg = "При повторном неясном ответе бот попрощается."
+            msg = "При повторном неясном ответе бот вежливо завершит вызов."
         } else {
-            msg = "В звонке бот ждёт ответ после реплики. Просьба больше не звонить добавляет номер в стоп-лист."
+            msg = "Бот ждёт ответ клиента и отрабатывает возражения. Фраза «больше не звоните» сразу добавляет номер в стоп-лист."
         }
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: "info.circle")
@@ -466,7 +534,7 @@ struct StepListSheet: View {
                                     .foregroundColor(.primary)
                                 Text(step.group)
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(step.group == "Удержание" ? NevaTheme.gold : .secondary)
                             }
                             Spacer()
                             Image(systemName: vm.lengths[step.id] != nil ? "checkmark.circle.fill" : "circle")
@@ -497,27 +565,29 @@ struct EditStepTextSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Для изменённых фраз используется русский системный голос iPhone с разными настройками высоты и темпа.")
+                    Text(vm.hasClonedVoice
+                         ? "Напишите любой свой текст — он озвучится эмоциональным голосом iPhone и автоматически перенесётся на ваш клонированный голос."
+                         : "Напишите любой свой текст. Для максимальной живости установите улучшенный русский голос в настройках iPhone (Универсальный доступ → Устный контент → Голоса → Русский).")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                     TextEditor(text: $text)
-                        .frame(minHeight: 120)
+                        .frame(minHeight: 140)
                     HStack {
                         Button("Исходный текст") {
-                            if defaultScenario.indices.contains(stepIndex) {
-                                text = defaultScenario[stepIndex].text
+                            if let def = findStep(step.id) {
+                                text = def.text
                             }
                         }
                         .font(.footnote)
                         Spacer()
-                        Text("\(text.count) / 220")
+                        Text("\(text.count) / 360")
                             .font(.caption.monospacedDigit())
-                            .foregroundColor(text.count > 220 ? NevaTheme.danger : .secondary)
+                            .foregroundColor(text.count > 360 ? NevaTheme.danger : .secondary)
                     }
                 } header: {
-                    Text("Что скажет помощник")
+                    Text("Что скажет менеджер")
                 } footer: {
-                    Text((step.id == "hello" ? "Представьте помощника и компанию. " : "") + "Сохраните смысл вопроса, чтобы ответы вели в нужные ветки." + (vm.book.own[step.id] == true ? " Своя запись будет отключена." : ""))
+                    Text("Ограничений на формулировки нет — вы сами задаёте приветствие и любые ответы." + (vm.book.own[step.id] == true ? " Живая аудиозапись для этой реплики будет заменена озвученным текстом." : ""))
                 }
             }
             .navigationTitle(step.title)
@@ -537,7 +607,7 @@ struct EditStepTextSheet: View {
                                 isPresented = false
                             }
                         }
-                        .disabled(text.count > 220 || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(text.count > 360 || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }

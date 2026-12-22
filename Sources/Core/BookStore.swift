@@ -5,7 +5,7 @@ import CryptoKit
 
 public func telephonePCM(_ src: Data) throws -> Data {
     let n = src.count / 2
-    guard n >= 3000 && n <= 22050 * 31 else {
+    guard n >= 2200 && n <= 22050 * 35 else {
         throw NevaError("Сократите текст до 30 секунд или уточните произношение.")
     }
     var a = [Double](repeating: 0, count: n)
@@ -16,7 +16,7 @@ public func telephonePCM(_ src: Data) throws -> Data {
         for i in 0..<n {
             let val = Double(Int16(littleEndian: ptr[i]))
             a[i] = val
-            if abs(val) > 300 {
+            if abs(val) > 260 {
                 if i < start { start = i }
                 end = i
             }
@@ -29,13 +29,13 @@ public func telephonePCM(_ src: Data) throws -> Data {
     let sliceEnd = min(n, end + 2600)
     let trimmed = Array(a[sliceStart..<sliceEnd])
     let dstLen = trimmed.count * 8000 / 22050
-    guard dstLen >= 2000 && dstLen <= 240000 else {
-        throw NevaError("Длина фразы должна быть от 0,25 до 30 секунд.")
+    guard dstLen >= 1600 && dstLen <= 280000 else {
+        throw NevaError("Длина фразы должна быть от 0,25 до 35 секунд.")
     }
     var dst = [Double](repeating: 0, count: dstLen)
     var peak = 0.0
     let width = 18
-    let cut = 2.0 * 3500.0 / 22050.0
+    let cut = 2.0 * 3600.0 / 22050.0
     for i in 0..<dstLen {
         let x = Double(i) * 22050.0 / 8000.0
         let jStart = max(0, Int(x) - width + 1)
@@ -49,7 +49,7 @@ public func telephonePCM(_ src: Data) throws -> Data {
         dst[i] = acc
         if abs(acc) > peak { peak = abs(acc) }
     }
-    let gain = min(3.0, 27000.0 / max(1.0, peak))
+    let gain = min(3.2, 27500.0 / max(1.0, peak))
     var out = Data(count: dstLen * 2)
     out.withUnsafeMutableBytes { raw in
         let ptr = raw.bindMemory(to: Int16.self)
@@ -84,7 +84,7 @@ public func tempoPCM(_ raw: Data, percent: Int) -> Data {
     return out
 }
 
-// MARK: - BookStore (book.go + prompts.go + clone.go)
+// MARK: - BookStore (persistence, clips, call learning, Excel import/export)
 
 public final class BookStore: @unchecked Sendable {
     public let dataDir: URL
@@ -95,10 +95,12 @@ public final class BookStore: @unchecked Sendable {
         self.dataDir = dataDir
         self.bundleDir = bundleDir
         try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("learned", isDirectory: true), withIntermediateDirectories: true)
         self.book = try Self.loadBook(dataDir: dataDir)
     }
 
     private var bookFile: URL { dataDir.appendingPathComponent("book.json") }
+    public var learnedDir: URL { dataDir.appendingPathComponent("learned", isDirectory: true) }
 
     public func ownAudioURL(id: String) -> URL {
         dataDir.appendingPathComponent("\(id).pcm")
@@ -107,6 +109,18 @@ public final class BookStore: @unchecked Sendable {
     public func cacheAudioURL(speaker: String, text: String) -> URL {
         let digest = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
         return dataDir.appendingPathComponent("say-\(speaker)-\(digest).pcm")
+    }
+
+    public func hdFactoryURL(voice: String, id: String) -> URL? {
+        let m4a = bundleDir.appendingPathComponent("voices_hd/\(voice)/\(id).m4a")
+        if FileManager.default.fileExists(atPath: m4a.path) { return m4a }
+        return nil
+    }
+
+    public func cloneTargetEmbeddingURL() -> URL? {
+        guard let dir = cloneFolder() else { return nil }
+        let url = dir.appendingPathComponent("target_se.bin")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     private static func loadBook(dataDir: URL) throws -> Book {
@@ -162,6 +176,7 @@ public final class BookStore: @unchecked Sendable {
 
     public func saveDataFile(_ data: Data, to url: URL) throws {
         do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         } catch {
             throw NevaError("Не удалось записать файл. Проверьте свободное место.")
@@ -184,15 +199,23 @@ public final class BookStore: @unchecked Sendable {
 
     public func rules() -> Rules {
         let s = effectiveSettings()
-        return Rules(words: book.extra, routes: book.routes, delay: s.delay, style: s.style)
+        return Rules(
+            words: book.extra,
+            routes: book.routes,
+            learnedPairs: book.learnedPairs,
+            delay: s.delay,
+            style: s.style
+        )
     }
 
     public func script() -> [Step] {
         let v = speaker()
         return defaultScenario.map { s in
             var copy = s
-            if v != "dmitri" && v != "clone" {
-                copy.text = copy.text.replacingOccurrences(of: "Я Дмитрий, голосовой ИИ", with: "Я голосовой помощник")
+            if v == "denis" {
+                copy.text = copy.text.replacingOccurrences(of: "Меня зовут Дмитрий", with: "Меня зовут Денис")
+            } else if v == "natasha" {
+                copy.text = copy.text.replacingOccurrences(of: "Меня зовут Дмитрий", with: "Меня зовут Наташа")
             }
             if let custom = book.texts[s.id], !custom.isEmpty {
                 copy.text = custom
@@ -210,12 +233,15 @@ public final class BookStore: @unchecked Sendable {
         }
         let v = forceVoice ?? speaker()
         if v == "clone", let folder = cloneFolder() {
-            return try Data(contentsOf: folder.appendingPathComponent("\(id).pcm"))
+            let cloneFile = folder.appendingPathComponent("\(id).pcm")
+            if let d = try? Data(contentsOf: cloneFile) { return d }
         }
         if let text = book.texts[id], !text.isEmpty {
-            return try Data(contentsOf: cacheAudioURL(speaker: v, text: text))
+            let cached = cacheAudioURL(speaker: v == "clone" ? book.cloneBaseVoice : v, text: text)
+            if let d = try? Data(contentsOf: cached) { return d }
         }
-        let factoryURL = bundleDir.appendingPathComponent("voices/\(v)/\(id).pcm")
+        let resolvedVoice = (v == "clone") ? book.cloneBaseVoice : v
+        let factoryURL = bundleDir.appendingPathComponent("voices/\(resolvedVoice)/\(id).pcm")
         guard let data = try? Data(contentsOf: factoryURL) else {
             throw NevaError("Запись не найдена.")
         }
@@ -228,18 +254,20 @@ public final class BookStore: @unchecked Sendable {
         let fm = FileManager.default
         for s in defaultScenario {
             let url: URL
-            if book.own[s.id] != true && v == "clone", let folder = cloneFolder() {
-                url = folder.appendingPathComponent("\(s.id).pcm")
-            } else if book.own[s.id] == true {
+            if book.own[s.id] == true {
                 url = ownAudioURL(id: s.id)
+            } else if v == "clone", let folder = cloneFolder(),
+                      fm.fileExists(atPath: folder.appendingPathComponent("\(s.id).pcm").path) {
+                url = folder.appendingPathComponent("\(s.id).pcm")
             } else if let text = book.texts[s.id], !text.isEmpty {
-                url = cacheAudioURL(speaker: v, text: text)
+                url = cacheAudioURL(speaker: v == "clone" ? book.cloneBaseVoice : v, text: text)
             } else {
-                url = bundleDir.appendingPathComponent("voices/\(v)/\(s.id).pcm")
+                let rv = (v == "clone") ? book.cloneBaseVoice : v
+                url = bundleDir.appendingPathComponent("voices/\(rv)/\(s.id).pcm")
             }
             if let attrs = try? fm.attributesOfItem(atPath: url.path),
                let size = attrs[.size] as? Int64,
-               size >= 4000 && size <= 480000 && size % 2 == 0 {
+               size >= 3200 && size <= 560000 && size % 2 == 0 {
                 out[s.id] = Double(size) / 16000.0
             }
         }
@@ -248,8 +276,8 @@ public final class BookStore: @unchecked Sendable {
 
     public func saveOwnClip(id: String, pcm8k: Data) throws {
         guard findStep(id) != nil else { throw NevaError("Неизвестная реплика.") }
-        guard pcm8k.count >= 4000 && pcm8k.count <= 30 * 16000 && pcm8k.count % 2 == 0 else {
-            throw NevaError("Длина записи от 0,25 до 30 секунд.")
+        guard pcm8k.count >= 3200 && pcm8k.count <= 35 * 16000 && pcm8k.count % 2 == 0 else {
+            throw NevaError("Длина записи от 0,25 до 35 секунд.")
         }
         try validateAudible(pcm8k)
         try saveDataFile(pcm8k, to: ownAudioURL(id: id))
@@ -263,47 +291,65 @@ public final class BookStore: @unchecked Sendable {
             let ptr = raw.bindMemory(to: Int16.self)
             for i in 0..<(pcm.count / 2) {
                 let x = Int16(littleEndian: ptr[i])
-                if x > 250 || x < -250 { audible += 1 }
+                if x > 220 || x < -220 { audible += 1 }
             }
         }
-        if audible < 100 {
-            throw NevaError("Слышна только тишина. Проверьте микрофон.")
+        if audible < 80 {
+            throw NevaError("Слышна только тишина. Проверьте микрофон или файл.")
         }
     }
 
-    public func changeText(id: String, text rawText: String, renderTTS: (String, String) throws -> Data) throws {
+    /// Freely edits ANY step text (including opening greeting!), generates emotional Russian TTS
+    /// for all 3 factory voices AND automatically converts into the user's cloned voice if active!
+    public func changeText(
+        id: String,
+        text rawText: String,
+        renderTTS: (String, String, EmotionStyle) throws -> Data,
+        convertForClone: ((String, Data?) throws -> Data)? = nil
+    ) throws {
         guard let s = findStep(id) else { throw NevaError("Укажите реплику.") }
         var text = rawText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let hasCyrillic = text.unicodeScalars.contains { ($0.value >= 0x0400 && $0.value <= 0x04FF) }
-        guard text.count <= 220 && hasCyrillic else {
-            throw NevaError("Введите текст на русском языке длиной до 220 знаков.")
-        }
-        if id == "hello" || id == "retail" || id == "home" {
-            let n = norm(text)
-            let padded = " " + n + " "
-            if !padded.contains(" ии ") && !n.contains("искусственный интеллект") && !n.contains("помощник") && !n.contains("робот") {
-                throw NevaError("Уточните в приветствии, что звонит робот или голосовой помощник.")
-            }
+        guard text.count <= 360 && hasCyrillic else {
+            throw NevaError("Введите текст на русском языке длиной до 360 знаков.")
         }
         if text == s.text { text = "" }
-        let old = book.texts[id] ?? ""
-        if old != text && cloneFolder() != nil {
-            throw NevaError("Для изменения текста удалите созданный голос в настройках и создайте его заново после правок.")
-        }
+
+        var baseTTS22k: Data?
         if !text.isEmpty {
             let fm = FileManager.default
-            for v in ["natasha", "denis", "dmitri"] {
+            for v in factorySpeakerOrder {
                 let url = cacheAudioURL(speaker: v, text: text)
+                let needSynth: Bool
                 if let attrs = try? fm.attributesOfItem(atPath: url.path),
                    let sz = attrs[.size] as? Int64,
-                   sz >= 4000 && sz <= 480000 && sz % 2 == 0 {
-                    continue
+                   sz >= 3200 && sz <= 560000 && sz % 2 == 0 {
+                    needSynth = (v == book.cloneBaseVoice && cloneFolder() != nil && convertForClone != nil)
+                } else {
+                    needSynth = true
                 }
-                let raw22k = try renderTTS(v, text)
-                let pcm8k = try telephonePCM(raw22k)
-                try saveDataFile(pcm8k, to: url)
+                if needSynth {
+                    let raw22k = try renderTTS(v, text, s.emotion)
+                    if v == book.cloneBaseVoice { baseTTS22k = raw22k }
+                    let pcm8k = try telephonePCM(raw22k)
+                    try saveDataFile(pcm8k, to: url)
+                }
+            }
+            // If user has a cloned voice, automatically update that step's cloned audio too!
+            if let folder = cloneFolder(), let raw22k = baseTTS22k, let convert = convertForClone {
+                if let cloned22k = try? convert(id, raw22k), let cloned8k = try? telephonePCM(cloned22k) {
+                    try? saveDataFile(cloned8k, to: folder.appendingPathComponent("\(id).pcm"))
+                }
+            }
+        } else if let folder = cloneFolder(), let convert = convertForClone {
+            // Reverted to default text -> refresh cloned step from 22.05 kHz HD master (or 8 kHz fallback)
+            if let cloned22k = try? convert(id, nil),
+               let cloned8k = try? telephonePCM(cloned22k) {
+                try? saveDataFile(cloned8k, to: folder.appendingPathComponent("\(id).pcm"))
             }
         }
+
+        let old = book.texts[id] ?? ""
         let ownPrev = book.own[id] ?? false
         book.texts[id] = text.isEmpty ? nil : text
         book.own[id] = false
@@ -344,11 +390,13 @@ public final class BookStore: @unchecked Sendable {
         removeClips(in: dir)
     }
 
-    public func installClonedVoice(folderName: String) throws {
+    public func installClonedVoice(folderName: String, baseVoice: String, tau: Double) throws {
         let oldDir = cloneFolder()
         let oldClone = book.clone
         let oldVoice = book.voice
         book.clone = folderName
+        book.cloneBaseVoice = baseVoice
+        book.cloneTau = tau
         book.voice = "clone"
         do {
             try save()
@@ -363,11 +411,68 @@ public final class BookStore: @unchecked Sendable {
     }
 
     private func removeClips(in dir: URL) {
-        let fm = FileManager.default
-        for s in defaultScenario {
-            try? fm.removeItem(at: dir.appendingPathComponent("\(s.id).pcm"))
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: - Call Learning Persistence
+
+    public func addLearnedCall(_ call: LearnedCall, newPairs: [LearnedPair]) throws {
+        book.learnedCalls.insert(call, at: 0)
+        if book.learnedCalls.count > 30 {
+            let removed = book.learnedCalls.removeLast()
+            if !removed.managerAudioFile.isEmpty {
+                try? FileManager.default.removeItem(at: learnedDir.appendingPathComponent(removed.managerAudioFile))
+            }
         }
-        try? fm.removeItem(at: dir)
+        for pair in newPairs {
+            if !book.learnedPairs.contains(where: { norm($0.clientPhrase) == norm(pair.clientPhrase) && $0.stepID == pair.stepID }) {
+                book.learnedPairs.insert(pair, at: 0)
+            }
+            // Automatically enrich extra keywords for RuBERT + Vosk grammar!
+            if !pair.stepID.isEmpty, findStep(pair.stepID) != nil {
+                let phrase = short(pair.clientPhrase.replacingOccurrences(of: ",", with: " "), 80)
+                if phrase.count >= 4 {
+                    let cur = book.extra[pair.stepID] ?? ""
+                    if !cur.lowercased().contains(phrase.lowercased()) {
+                        let merged = [cur, phrase].filter { !$0.isEmpty }.joined(separator: ", ")
+                        if merged.count <= 480 {
+                            book.extra[pair.stepID] = merged
+                        }
+                    }
+                }
+            }
+        }
+        if book.learnedPairs.count > 120 {
+            book.learnedPairs = Array(book.learnedPairs.prefix(120))
+        }
+        try save()
+    }
+
+    public func deleteLearnedCall(id: String) throws {
+        if let idx = book.learnedCalls.firstIndex(where: { $0.id == id }) {
+            let call = book.learnedCalls.remove(at: idx)
+            if !call.managerAudioFile.isEmpty {
+                try? FileManager.default.removeItem(at: learnedDir.appendingPathComponent(call.managerAudioFile))
+            }
+            try save()
+        }
+    }
+
+    public func markPairApplied(id: String) throws {
+        if let idx = book.learnedPairs.firstIndex(where: { $0.id == id }) {
+            book.learnedPairs[idx].applied = true
+            try save()
+        }
+    }
+
+    public func deleteLearnedPair(id: String) throws {
+        if let idx = book.learnedPairs.firstIndex(where: { $0.id == id }) {
+            let pair = book.learnedPairs.remove(at: idx)
+            if !pair.audioClipName.isEmpty {
+                try? FileManager.default.removeItem(at: learnedDir.appendingPathComponent(pair.audioClipName))
+            }
+            try save()
+        }
     }
 
     // MARK: - Settings, Rules, Routes, People
@@ -385,9 +490,14 @@ public final class BookStore: @unchecked Sendable {
         do { try save() } catch { book.settings = old; throw error }
     }
 
+    public func setAppleSpeechEnabled(_ enabled: Bool) throws {
+        book.appleSpeechEnabled = enabled
+        try save()
+    }
+
     public func updateExtraWords(id: String, words: String) throws {
-        guard let s = findStep(id), !s.hints.isEmpty, words.count <= 240 else {
-            throw NevaError("Проверьте фразы (до 240 символов).")
+        guard findStep(id) != nil, words.count <= 480 else {
+            throw NevaError("Проверьте фразы (до 480 символов).")
         }
         book.extra[id] = words.trimmingCharacters(in: .whitespacesAndNewlines)
         try save()
@@ -535,7 +645,7 @@ public final class BookStore: @unchecked Sendable {
         }
 
         if book.people.count + added.count > effectiveSettings().limit {
-            throw NevaError("Превышен лимит контактов. Измените его в разделе «Телефония».")
+            throw NevaError("Превышен лимит контактов. Измените его в разделе «Связь».")
         }
         res.added = added.count
         if res.added == 0 && res.invalid + res.duplicates + res.blocked == 0 {
@@ -562,7 +672,6 @@ public final class BookStore: @unchecked Sendable {
             return XLSXCodec.writeWorkbook(sheets: [sheet])
         }
 
-        // 1. Заявки
         let zHeaders = ["Телефон", "Имя", "Основание", "Статус", "Дата", "Объект", "Примечание"]
         var zRows: [[(XLSXCellValue, Int)]] = [zHeaders.map { (.string($0), 1) }]
         for p in book.people {
@@ -570,7 +679,6 @@ public final class BookStore: @unchecked Sendable {
         }
         let zSheet = XLSXSheetSpec(name: "Заявки", colWidths: [19, 23, 42, 26, 23, 18, 44], rows: zRows)
 
-        // 2. История
         let hHeaders = ["Телефон", "Имя", "Основание", "Статус", "Дата", "Объект", "Примечание", "Время вызова, с", "Голос", "Ход разговора"]
         var hRows: [[(XLSXCellValue, Int)]] = [hHeaders.map { (.string($0), 1) }]
         for e in book.journal {
@@ -582,12 +690,8 @@ public final class BookStore: @unchecked Sendable {
         }
         let hSheet = XLSXSheetSpec(name: "История", colWidths: [19, 23, 42, 26, 23, 18, 44, 22, 24, 90], rows: hRows)
 
-        // 3. Заинтересованные
         let lSheet = leadsSheetSpec()
-
-        // 4. Сводка
         let sSheet = summarySheetSpec()
-
         return XLSXCodec.writeWorkbook(sheets: [zSheet, hSheet, lSheet, sSheet])
     }
 
@@ -609,22 +713,13 @@ public final class BookStore: @unchecked Sendable {
             rows.append([p.phone, p.name, p.date, p.object, note, state, p.memo, p.basis].map { (.string($0), 0) })
         }
         let af = rows.count > 1 ? "A1:H\(rows.count)" : nil
-        return XLSXSheetSpec(
-            name: "Заинтересованные",
-            colWidths: [19, 23, 24, 20, 34, 19, 56, 46],
-            rows: rows,
-            autoFilterRange: af
-        )
+        return XLSXSheetSpec(name: "Заинтересованные", colWidths: [19, 23, 24, 20, 34, 19, 56, 46], rows: rows, autoFilterRange: af)
     }
 
     private func summarySheetSpec() -> XLSXSheetSpec {
         var rows: [[(XLSXCellValue, Int)]] = []
-        func addHeader(_ title: String) {
-            rows.append([(.string(title), 1), (.string(""), 1)])
-        }
-        func addMetric(_ title: String, _ val: Int) {
-            rows.append([(.string(title), 0), (.int(val), 0)])
-        }
+        func addHeader(_ title: String) { rows.append([(.string(title), 1), (.string(""), 1)]) }
+        func addMetric(_ title: String, _ val: Int) { rows.append([(.string(title), 0), (.int(val), 0)]) }
         var pending = 0, handled = 0, duration = 0
         for p in book.people where p.status == "Нужен звонок" && book.excluded[p.phone] != true {
             if p.handled { handled += 1 } else { pending += 1 }
@@ -647,13 +742,9 @@ public final class BookStore: @unchecked Sendable {
         addMetric("Заинтересованы, ждут звонка", pending)
         addMetric("Обработано специалистом", handled)
         addHeader("Результаты вызовов")
-        for k in counts.keys.sorted() {
-            addMetric(k, counts[k] ?? 0)
-        }
+        for k in counts.keys.sorted() { addMetric(k, counts[k] ?? 0) }
         addHeader("В скольких вызовах прозвучала реплика")
-        for s in defaultScenario {
-            addMetric(s.title, reasons[s.title] ?? 0)
-        }
+        for s in defaultScenario { addMetric(s.title, reasons[s.title] ?? 0) }
         return XLSXSheetSpec(name: "Сводка", colWidths: [44, 19], rows: rows, freezeHeader: false, headerRowHeight: 24)
     }
 }

@@ -28,6 +28,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     @Published public var modelStatus: String = "Загрузка"
     @Published public var brainStatus: Int = 0 // 0=idle, 1=loading, 2=ready, -1=failed
+    @Published public var appleSpeechAvailable: Bool = false
 
     @Published public var selectedTab: Int = 0
     @Published public var selectedStepIndex: Int = 0
@@ -70,13 +71,12 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published public var nextCardTarget: Person?
     @Published public var pendingCallPerson: Person?
 
-    // Personal manager (voice clone + call analyzer)
+    // Personal manager (voice clone + multi-call analyzer)
+    @Published public var cloneBaseVoice: String = "dmitri"
+    @Published public var cloneTau: Double = 0.22
     @Published public var cloneStatus: String = ""
     @Published public var cloning: Bool = false
     @Published public var analysisStatus: String = ""
-    @Published public var analysisTranscript: String = ""
-    @Published public var analysisReady: Bool = false
-    @Published public var recommendedRate: Int = 100
     @Published public var analyzing: Bool = false
 
     // Import summary sheet
@@ -124,6 +124,10 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         steps.allSatisfy { lengths[$0.id] != nil }
     }
 
+    public var hasEnhancedRussianTTS: Bool {
+        SystemTTS.hasEnhancedRussianVoice()
+    }
+
     // MARK: - Startup & Refresh
 
     public func start() {
@@ -142,9 +146,16 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             let dataDir = appSupport.appendingPathComponent("data", isDirectory: true)
             let s = try BookStore(dataDir: dataDir, bundleDir: bundleDir)
             self.store = s
+            self.cloneBaseVoice = s.book.cloneBaseVoice
+            self.cloneTau = s.book.cloneTau
             refreshSnapshot()
             loadWaveformForSelectedStep()
             startVoskLoad()
+            AppleSpeechEngine.shared.requestAuthorizationIfNeeded { [weak self] _ in
+                Task { @MainActor in
+                    self?.appleSpeechAvailable = AppleSpeechEngine.shared.isOnDeviceAvailable
+                }
+            }
             SemanticBrain.shared.start(bundleDir: bundleDir) { [weak self] st in
                 Task { @MainActor in self?.brainStatus = st }
             }
@@ -209,17 +220,11 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
     }
 
-    public func playClip(ids: [String]) {
-        guard let store else { return }
+    public func playRawPCM8k(_ pcm: Data) {
         stopAudio()
+        guard !pcm.isEmpty else { return }
         do {
-            var clips: [Data] = []
-            for id in ids where !id.isEmpty {
-                clips.append(try store.clip(id: id))
-            }
-            let joined = AudioHelper.joinPCMClips(clips)
-            guard !joined.isEmpty else { return }
-            let wav = AudioHelper.pcm8kToWav(joined)
+            let wav = AudioHelper.pcm8kToWav(pcm)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
@@ -233,6 +238,31 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         } catch {
             showError(error.localizedDescription)
         }
+    }
+
+    public func playClip(ids: [String]) {
+        guard let store else { return }
+        stopAudio()
+        do {
+            var clips: [Data] = []
+            for id in ids where !id.isEmpty {
+                clips.append(try store.clip(id: id))
+            }
+            let joined = AudioHelper.joinPCMClips(clips)
+            playRawPCM8k(joined)
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    public func playLearnedClip(fileName: String) {
+        guard let store, !fileName.isEmpty else { return }
+        let url = store.learnedDir.appendingPathComponent(fileName)
+        guard let pcm = try? Data(contentsOf: url) else {
+            showError("Аудиофрагмент не найден.")
+            return
+        }
+        playRawPCM8k(pcm)
     }
 
     public func togglePlaySelectedStep() {
@@ -268,6 +298,33 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
     }
 
+    // MARK: - Sales Mode Quick Switcher
+
+    public func setSalesStyle(_ newStyle: Int) {
+        var s = effectiveSettings
+        guard s.style != newStyle else { return }
+        s.style = max(0, min(2, newStyle))
+        saveSettings(s)
+        resetSimulator(playAudio: false)
+    }
+
+    public func setAppleSpeechEnabled(_ enabled: Bool) {
+        guard let store else { return }
+        do {
+            try store.setAppleSpeechEnabled(enabled)
+            refreshSnapshot()
+            if enabled {
+                AppleSpeechEngine.shared.requestAuthorizationIfNeeded { [weak self] _ in
+                    Task { @MainActor in
+                        self?.appleSpeechAvailable = AppleSpeechEngine.shared.isOnDeviceAvailable
+                    }
+                }
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
     // MARK: - Voice, Text, Own Recording, Rules & Branches
 
     public func selectVoice(_ id: String) {
@@ -296,17 +353,28 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         guard let store, !busy else { return }
         stopAudio()
         busy = true
+        let hasClone = hasClonedVoice
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                try store.changeText(id: id, text: text) { variant, phrase in
-                    try SystemTTS.synthesize(variant: variant, text: phrase)
-                }
+                try store.changeText(
+                    id: id,
+                    text: text,
+                    renderTTS: { variant, phrase, emotion in
+                        try SystemTTS.synthesize(variant: variant, text: phrase, emotion: emotion)
+                    },
+                    convertForClone: hasClone ? { stepID, raw22k in
+                        if let raw22k {
+                            return try VoiceCloner.convertSingleClip(raw22k, sampleRate: 22050, store: store)
+                        }
+                        return try VoiceCloner.convertDefaultStep(id: stepID, store: store)
+                    } : nil
+                )
                 Task { @MainActor in
                     self.busy = false
                     self.refreshSnapshot()
                     self.resetSimulator(playAudio: false)
                     self.loadWaveformForSelectedStep()
-                    self.showToast("Реплика сохранена для всех трёх голосов.")
+                    self.showToast(hasClone ? "Реплика сохранена и озвучена вашим голосом." : "Реплика сохранена и озвучена.")
                     onDone()
                     if self.lengths[id] != nil {
                         self.playClip(ids: [id])
@@ -334,14 +402,14 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let pcm = try AudioHelper.readAudioFile(url: url, targetRate: 8000, maxSeconds: 30, normalize: true)
-                try store.saveOwnClip(id: stepID, pcm8k: pcm)
+                let decoded = try UniversalAudioDecoder.decode(url: url, targetRate: 8000, maxSeconds: 35, normalize: true)
+                try store.saveOwnClip(id: stepID, pcm8k: decoded.monoPCM)
                 Task { @MainActor in
                     self.busy = false
                     self.refreshSnapshot()
                     self.resetSimulator(playAudio: false)
                     self.loadWaveformForSelectedStep()
-                    self.showToast("Запись сохранена на iPhone.")
+                    self.showToast("Живая запись сохранена для этой реплики.")
                 }
             } catch {
                 Task { @MainActor in
@@ -363,7 +431,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
         guard !busy && !isRecordingAny else { return }
         stopAudio()
-        requestMicAndRecord(sampleRate: 8000, maxSec: 29) {
+        requestMicAndRecord(sampleRate: 8000, maxSec: 34) {
             self.isRecordingStep = true
         } onLimit: {
             self.finishStepRecording()
@@ -380,7 +448,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         let stepID = steps[selectedStepIndex].id
         busy = true
         do {
-            let pcm = try micRecorder.stopAndReadPCM(targetRate: 8000, maxSeconds: 30)
+            let pcm = try micRecorder.stopAndReadPCM(targetRate: 8000, maxSeconds: 35)
             try store.saveOwnClip(id: stepID, pcm8k: pcm)
             refreshSnapshot()
             resetSimulator(playAudio: false)
@@ -487,12 +555,12 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             return
         }
         guard !busy && !simResponding && !simEnded && !isRecordingAny else { return }
-        guard modelStatus == "Готово" else {
+        guard modelStatus == "Готово" || appleSpeechAvailable else {
             showError(modelStatus == "Загрузка" ? "Дождитесь загрузки распознавания речи." : "Распознавание речи недоступно.")
             return
         }
         stopAudio()
-        requestMicAndRecord(sampleRate: 8000, maxSec: 9) {
+        requestMicAndRecord(sampleRate: 8000, maxSec: 12) {
             self.isRecordingSim = true
         } onLimit: {
             self.finishSimRecording()
@@ -507,13 +575,18 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             return
         }
         let bDir = bundleDir
+        let useApple = book.appleSpeechEnabled
         simResponding = true
         do {
             let pcm = try micRecorder.stopAndReadPCM(targetRate: 8000, maxSeconds: 30)
             try store.validateAudible(pcm)
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    let recognized = try VoskEngine.shared.recognizePCM8k(pcm, bundleDir: bDir)
+                    let recognized = try AppleSpeechEngine.shared.recognizeHybridOffline(
+                        pcm8k: pcm,
+                        bundleDir: bDir,
+                        useAppleSpeech: useApple
+                    )
                     Task { @MainActor in
                         self.simResponding = false
                         self.sendSimulatorText(recognized, initial: false, playAudio: true)
@@ -665,17 +738,28 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
     }
 
-    // MARK: - Personal Manager (OpenVoice V2 Cloning & Call Recording Analyzer)
+    // MARK: - Personal Manager (Wideband OpenVoice V2 Cloning + Multi-Call Learning)
 
-    public func cloneVoice(fromFile url: URL) {
-        guard !cloning && !busy else { return }
+    public func cloneVoice(fromFiles urls: [URL]) {
+        guard !urls.isEmpty, !cloning, !busy else { return }
         cloning = true
-        cloneStatus = "Читаю запись голоса…"
+        cloneStatus = "Читаю аудиофайлы (\(urls.count)) и очищаю тишину…"
+        let base = cloneBaseVoice
+        let tau = cloneTau
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let pcm22k = try AudioHelper.readAudioFile(url: url, targetRate: 22050, maxSeconds: 30, normalize: true)
+                var combined22k = Data()
+                for (i, u) in urls.enumerated() {
+                    Task { @MainActor in
+                        self.cloneStatus = "Декодирую файл \(i + 1) из \(urls.count): \(u.lastPathComponent)…"
+                    }
+                    let dec = try UniversalAudioDecoder.decode(url: u, targetRate: 22050, maxSeconds: 300, normalize: true)
+                    let clean = UniversalAudioDecoder.extractCleanSpeechSegment(from: dec.monoPCM, maxOutputSeconds: 20.0)
+                    combined22k.append(clean)
+                    if combined22k.count >= 22050 * 2 * 30 { break }
+                }
                 Task { @MainActor in
-                    self.runVoiceClone(pcm22k: pcm22k)
+                    self.runVoiceClone(pcm22k: combined22k, baseVoice: base, tau: tau)
                 }
             } catch {
                 Task { @MainActor in
@@ -686,14 +770,29 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
     }
 
+    public func cloneVoiceFromLearnedCall(_ call: LearnedCall) {
+        guard let store, !cloning, !busy else { return }
+        guard !call.managerAudioFile.isEmpty else {
+            showError("В этом звонке не удалось выделить чистую дорожку менеджера.")
+            return
+        }
+        let url = store.learnedDir.appendingPathComponent(call.managerAudioFile)
+        guard let pcm22k = try? Data(contentsOf: url), pcm22k.count >= 22050 * 2 * 4 else {
+            showError("Запись голоса менеджера слишком короткая для клонирования (нужно от 4 секунд речи).")
+            return
+        }
+        cloning = true
+        runVoiceClone(pcm22k: pcm22k, baseVoice: cloneBaseVoice, tau: cloneTau)
+    }
+
     public func toggleCloneRecording() {
         if isRecordingClone {
             stopRecordTimer()
             isRecordingClone = false
             do {
-                let pcm22k = try micRecorder.stopAndReadPCM(targetRate: 22050, maxSeconds: 30)
+                let pcm22k = try micRecorder.stopAndReadPCM(targetRate: 22050, maxSeconds: 35)
                 cloning = true
-                runVoiceClone(pcm22k: pcm22k)
+                runVoiceClone(pcm22k: pcm22k, baseVoice: cloneBaseVoice, tau: cloneTau)
             } catch {
                 cloneStatus = error.localizedDescription
             }
@@ -701,37 +800,43 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
         guard !cloning && !busy && !isRecordingAny else { return }
         stopAudio()
-        requestMicAndRecord(sampleRate: 22050, maxSec: 29) {
+        requestMicAndRecord(sampleRate: 22050, maxSec: 30) {
             self.isRecordingClone = true
-            self.cloneStatus = "Говорите ровно 5–30 секунд без фоновой музыки…"
+            self.cloneStatus = "Говорите живым голосом 10–25 секунд без фоновой музыки…"
         } onLimit: {
             self.toggleCloneRecording()
         }
     }
 
-    private func runVoiceClone(pcm22k: Data) {
+    private func runVoiceClone(pcm22k: Data, baseVoice: String, tau: Double) {
         guard let store else {
             cloning = false
             return
         }
         let started = Date()
-        cloneStatus = "Готовлю реплики на iPhone… Оставьте окно открытым."
+        cloneStatus = "Извлекаю вектор голоса и переношу тембр (HD 22 кГц)… Оставьте окно открытым."
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let folder = try VoiceCloner.cloneVoice(referencePCM22k: pcm22k, store: store) { cur, total in
+                let folder = try VoiceCloner.cloneVoice(
+                    referencePCM22k: pcm22k,
+                    baseVoice: baseVoice,
+                    tau: tau,
+                    store: store
+                ) { cur, total in
                     let sec = Int(Date().timeIntervalSince(started))
                     Task { @MainActor in
-                        self.cloneStatus = "Готовлю реплику \(cur) из \(total) · \(formatClock(sec)). Оставьте окно открытым."
+                        self.cloneStatus = "Озвучиваю реплику \(cur) из \(total) · \(formatClock(sec)). Не сворачивайте приложение."
                     }
                 }
                 Task { @MainActor in
                     do {
-                        try store.installClonedVoice(folderName: folder)
+                        try store.installClonedVoice(folderName: folder, baseVoice: baseVoice, tau: tau)
                         self.cloning = false
                         self.refreshSnapshot()
                         self.resetSimulator(playAudio: false)
                         self.loadWaveformForSelectedStep()
-                        self.cloneStatus = "Голос готов. Прослушайте приветствие в разделе «Сценарий». Собственные записи имеют приоритет."
+                        self.cloneStatus = "Голос готов! Прослушайте приветствие в разделе «Сценарий». Все правки текста теперь тоже озвучиваются вашим голосом."
+                        self.showToast("Ваш голос создан и активирован!")
                     } catch {
                         self.cloning = false
                         self.cloneStatus = error.localizedDescription
@@ -752,95 +857,109 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             try store.deleteClone()
             refreshSnapshot()
             loadWaveformForSelectedStep()
-            cloneStatus = "Копии удалены."
+            cloneStatus = "Клонированный голос удалён."
         } catch {
             showError(error.localizedDescription)
         }
     }
 
-    public func analyzeRecording(url: URL) {
-        guard let store, !analyzing, !busy else { return }
-        guard modelStatus == "Готово" else {
+    public func analyzeCalls(urls: [URL]) {
+        guard let store, !urls.isEmpty, !analyzing, !busy else { return }
+        guard modelStatus == "Готово" || appleSpeechAvailable else {
             showError("Дождитесь загрузки распознавания речи.")
             return
         }
         analyzing = true
-        analysisReady = false
-        analysisStatus = "Декодирую запись…"
-        let rules = store.rules()
-        let bDir = bundleDir
+        let useApple = book.appleSpeechEnabled
+        analysisStatus = "Начинаю разбор \(urls.count) звонков…"
 
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let bytes = try AudioHelper.readAudioFile(url: url, targetRate: 8000, maxSeconds: 600, normalize: true)
-                var chunks: [String] = []
-                var topics = Set<String>()
-                let chunkSize = 400_000
-                var offset = 0
-                while offset < bytes.count {
-                    let pct = Int(Double(offset) / Double(max(1, bytes.count)) * 100.0)
-                    Task { @MainActor in self.analysisStatus = "Разбираю речь · \(pct) %" }
-                    let end = min(bytes.count, offset + chunkSize)
-                    if end - offset < 4000 { break }
-                    let slice = bytes.subdata(in: offset..<end)
-                    let text = try VoskEngine.shared.recognizePCM8k(slice, bundleDir: bDir)
-                    if !text.isEmpty {
-                        chunks.append(text)
-                        let (_, st) = rules.next(flow: Flow(last: "hello"), input: text) { t, ex in
-                            SemanticBrain.shared.matchQuestion(t, extra: ex)
+            var totalPairs = 0
+            var processed = 0
+            var lastSummary = ""
+            var lastErr: String?
+
+            for (idx, u) in urls.enumerated() {
+                do {
+                    let output = try CallLearningAnalyzer.analyzeCall(
+                        url: u,
+                        store: store,
+                        useAppleSpeech: useApple
+                    ) { status in
+                        Task { @MainActor in
+                            self.analysisStatus = "[\(idx + 1)/\(urls.count)] \(status)"
                         }
-                        if !st.title.isEmpty { topics.insert(st.title) }
                     }
-                    offset = end
+                    try store.addLearnedCall(output.call, newPairs: output.pairs)
+                    totalPairs += output.pairs.count
+                    processed += 1
+                    lastSummary = output.summary
+                } catch {
+                    lastErr = "\(u.lastPathComponent): \(error.localizedDescription)"
                 }
-                guard !chunks.isEmpty else {
-                    throw NevaError("Не удалось распознать речь.")
-                }
-                let fullText = chunks.joined(separator: " ")
-                let wordCount = fullText.split(whereSeparator: \.isWhitespace).count
-                let rate = Int((Double(wordCount) * 60.0 * 16000.0 / Double(max(1, bytes.count))).rounded())
-                let keywordPicks: [(String, String)] = [
-                    ("price", "дорог"), ("other", "уже есть"), ("later", "занят"),
-                    ("block", "не звон"), ("priceinfo", "сколько"), ("camera", "камер"),
-                    ("button", "кнопк"), ("panel", "сигнализац"),
-                ]
-                for (id, kw) in keywordPicks where fullText.contains(kw) {
-                    if let t = findStep(id)?.title { topics.insert(t) }
-                }
-                let recRate = max(90, min(110, Int((100.0 * Double(rate) / 140.0).rounded())))
-                let summary = "Около \(rate) слов/мин с паузами. Темп для пробы \(recRate) %. Темы и реакции — \(topics.sorted().joined(separator: ", "))."
-                Task { @MainActor in
-                    self.analyzing = false
-                    self.recommendedRate = recRate
-                    self.analysisTranscript = fullText
-                    self.analysisStatus = summary
-                    self.analysisReady = true
-                }
-            } catch {
-                Task { @MainActor in
-                    self.analyzing = false
-                    self.analysisStatus = error.localizedDescription
+            }
+
+            Task { @MainActor in
+                self.analyzing = false
+                self.refreshSnapshot()
+                if processed > 0 {
+                    self.analysisStatus = urls.count == 1
+                        ? lastSummary
+                        : "Разобрано звонков: \(processed) из \(urls.count). Добавлено связок «Клиент → Ответ» и фраз в память ИИ: \(totalPairs)."
+                    self.showToast("Обучение на звонках завершено (\(totalPairs) приёмов).")
+                } else if let e = lastErr {
+                    self.analysisStatus = e
+                    self.showError(e)
                 }
             }
         }
     }
 
-    public func learnExample(topicID: String, phrase: String) {
-        guard store != nil else { return }
-        let cleaned = phrase.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: " ")
-        guard cleaned.count >= 4 else {
-            showError("Выделите фразу в расшифровке или введите вопрос (от 4 символов).")
-            return
-        }
-        let existing = book.extra[topicID] ?? ""
-        let combined = [existing, cleaned].filter { !$0.isEmpty }.joined(separator: ", ")
-        saveExtraWords(id: topicID, words: combined)
+    public func applyCallStyleAndTempo(_ call: LearnedCall) {
+        var s = effectiveSettings
+        s.speed = call.recommendedSpeed
+        s.style = call.detectedStyle
+        saveSettings(s)
+        resetSimulator(playAudio: false)
+        showToast("Применены темп \(call.recommendedSpeed)% и стиль речи из звонка.")
     }
 
-    public func applyRecommendedTempo() {
-        var s = effectiveSettings
-        s.speed = recommendedRate
-        saveSettings(s)
+    public func applyLearnedPairRealAudio(_ pair: LearnedPair) {
+        guard let store else { return }
+        guard !pair.audioClipName.isEmpty,
+              let pcm = try? Data(contentsOf: store.learnedDir.appendingPathComponent(pair.audioClipName)) else {
+            showError("Живой аудиофрагмент недоступен для этой пары — примените текст.")
+            return
+        }
+        do {
+            try store.saveOwnClip(id: pair.stepID, pcm8k: pcm)
+            try store.markPairApplied(id: pair.id)
+            refreshSnapshot()
+            resetSimulator(playAudio: false)
+            showToast("Ваш живой голос из звонка поставлен на «\(findStep(pair.stepID)?.title ?? pair.stepID)»!")
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    public func applyLearnedPairText(_ pair: LearnedPair) {
+        saveStepText(id: pair.stepID, text: pair.managerReply) { [weak self] in
+            guard let self, let store = self.store else { return }
+            try? store.markPairApplied(id: pair.id)
+            self.refreshSnapshot()
+        }
+    }
+
+    public func deleteLearnedCall(_ call: LearnedCall) {
+        guard let store else { return }
+        try? store.deleteLearnedCall(id: call.id)
+        refreshSnapshot()
+    }
+
+    public func deleteLearnedPair(_ pair: LearnedPair) {
+        guard let store else { return }
+        try? store.deleteLearnedPair(id: pair.id)
+        refreshSnapshot()
     }
 
     // MARK: - SIP Operations & Calling
@@ -923,8 +1042,8 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             } else {
                 let speed = effectiveSettings.speed
                 for s in defaultScenario where s.id != "line" {
-                    guard let b = try? store.clip(id: s.id), b.count >= 4000, b.count <= 480000, b.count % 2 == 0 else {
-                        showError("Откройте «\(s.title)» и восстановите исходную озвучку.")
+                    guard let b = try? store.clip(id: s.id), b.count >= 3200, b.count <= 560000, b.count % 2 == 0 else {
+                        showError("Откройте «\(s.title)» и восстановите озвучку.")
                         return
                     }
                     clips[s.id] = tempoPCM(b, percent: speed)
@@ -977,6 +1096,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         rules.city = city
         rules.script = scriptID(script)
         let bDir = bundleDir
+        let useApple = book.appleSpeechEnabled
         let capturedCfg = cfg
         let capturedClips = clips
         let pool = warmPool
@@ -1028,7 +1148,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
                         clips: capturedClips,
                         rules: rules,
                         cancel: cancel,
-                        decoderFactory: CallRunner.makeVoskDecoderFactory(bundleDir: bDir),
+                        decoderFactory: CallRunner.makeVoskDecoderFactory(bundleDir: bDir, useAppleSpeech: useApple),
                         semanticMatch: { t, ex in SemanticBrain.shared.matchQuestion(t, extra: ex) },
                         event: logEvent
                     )

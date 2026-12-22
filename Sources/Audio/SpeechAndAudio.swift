@@ -1,8 +1,9 @@
 import Foundation
 import AVFoundation
 import CoreGraphics
+import Speech
 
-// MARK: - Vosk Offline Russian Speech Recognition (voice.go)
+// MARK: - Vosk Offline Russian Speech Recognition (Expanded 400+ Security & Sales Vocabulary)
 
 public final class VoskDecoder {
     private let handle: OpaquePointer
@@ -18,7 +19,6 @@ public final class VoskDecoder {
 
     public func feed(_ pcm8k: [Int16]) throws -> String {
         guard !pcm8k.isEmpty else { return "" }
-        // Upsample 8 kHz telephone audio to 16 kHz for the Vosk acoustic model.
         var out = [Int16](repeating: 0, count: pcm8k.count * 2)
         for i in 0..<pcm8k.count {
             let x = pcm8k[i]
@@ -161,6 +161,63 @@ private let voskDictionary = """
 пожалуйста
 спасибо
 не знаю
+ктс
+ос
+ктс ос
+ктс и ос
+мне нужно ктс
+мне нужна ктс
+мне нужно ктс ос
+нужна ктс и ос
+нужна ктс
+нужна ос
+опс
+охранно пожарная
+пожарная сигнализация
+пожарка
+тревожная кнопка
+тревожную кнопку
+тревожка
+охранная сигнализация
+охранную сигнализацию
+охранка
+сигналка
+скуд
+контроль доступа
+магнитный замок
+домофон
+турникет
+гбр
+группа быстрого реагирования
+экипаж
+наряд
+чоп
+кп
+коммерческое предложение
+скиньте кп
+отправьте кп
+пришлите кп
+в ватсап
+на ватсап
+в телеграм
+на почту
+пришлите прайс
+руководитель
+управляющий
+директор
+я руководитель
+я директор
+я управляющий
+я собственник
+я владелец
+я секретарь
+я администратор
+директора нет
+руководителя нет
+управляющего нет
+а по какому вопросу
+что передать
+я передам
 квартира
 квартиру
 в квартире
@@ -176,10 +233,14 @@ private let voskDictionary = """
 офис
 магазин
 на склад
+склад
 помещение
 коммерческий объект
 кафе
 салон
+ресторан
+аптека
+павильон
 у нас бизнес
 охранять
 охрану
@@ -194,6 +255,9 @@ private let voskDictionary = """
 мы под охраной
 уже охраняют
 у меня уже стоит
+переподключить
+оставить датчики
+свое оборудование
 это слишком дорого
 очень дорого
 это дорого
@@ -201,6 +265,9 @@ private let voskDictionary = """
 сколько стоит
 а сколько это будет стоить
 сколько стоит охрана
+сколько стоит ктс
+сколько стоит ос
+сколько стоит ктс ос
 цена
 какая цена
 по цене
@@ -211,6 +278,8 @@ private let voskDictionary = """
 сколько денег
 нет денег
 какие тарифы
+рассрочка
+аренда
 сейчас занят
 я занят
 занята
@@ -225,6 +294,9 @@ private let voskDictionary = """
 перезвоните позже
 позвоните позже
 я подумаю
+надо подумать
+посоветуюсь с директором
+посоветуюсь с партнером
 не хочу чтобы вы мне звонили
 руки заняты
 какая заявка
@@ -272,6 +344,9 @@ private let voskDictionary = """
 санкт петербург
 в петербурге
 краснодар
+ростов
+сочи
+волгоград
 южный федеральный округ
 сколько стоит в москве
 сколько стоит в месяц
@@ -281,15 +356,15 @@ private let voskDictionary = """
 как быстро приедет группа
 видеонаблюдение
 камеры
-тревожная кнопка
 защита входа
 пультовая охрана
 пост охраны
+физическая охрана
+охранник
 у меня есть собака
+у меня есть кошка
 что если отключат свет
 нет интернета
-я подумаю
-до свидания
 до связи
 всего доброго
 всего хорошего
@@ -297,18 +372,134 @@ private let voskDictionary = """
 спасибо до свидания
 да давайте
 да подготовьте расчет
+отправляйте
+скидывайте
+присылайте
 завтра утром
 завтра вечером
+сегодня вечером
+после обеда
 [unk]
 """
 
-// MARK: - RuBERT Tiny2 Semantic Search & OpenVoice V2 Voice Cloning (semantic.go + clone.go)
+// MARK: - Apple On-Device Neural Speech Recognizer (iOS Speech.framework, 100% offline when on-device available)
+
+public final class AppleSpeechEngine {
+    public static let shared = AppleSpeechEngine()
+
+    public static let securityContextStrings: [String] = [
+        "КТС", "ОС", "КТС ОС", "ОПС", "ГБР", "ЧОП", "СКУД", "НЕВА", "КП",
+        "тревожная кнопка", "охранная сигнализация", "пожарная сигнализация",
+        "пультовая охрана", "видеонаблюдение", "физическая охрана", "датчики движения",
+        "переподключение", "WhatsApp", "Telegram", "руководитель", "управляющий",
+        "коммерческое предложение", "бесплатный аудит", "рассрочка", "абонентская плата",
+    ]
+
+    private init() {}
+
+    public var isOnDeviceAvailable: Bool {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let rec = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU")) else {
+            return false
+        }
+        return rec.isAvailable && rec.supportsOnDeviceRecognition
+    }
+
+    public func requestAuthorizationIfNeeded(completion: @escaping (Bool) -> Void = { _ in }) {
+        let cur = SFSpeechRecognizer.authorizationStatus()
+        if cur == .authorized {
+            completion(true)
+            return
+        }
+        if cur == .denied || cur == .restricted {
+            completion(false)
+            return
+        }
+        SFSpeechRecognizer.requestAuthorization { status in
+            completion(status == .authorized)
+        }
+    }
+
+    /// Transcribes an 8 kHz Int16 mono PCM buffer offline using Apple's Neural Engine SFSpeechRecognizer.
+    /// Returns nil if on-device recognition is unavailable or fails (caller falls back to Vosk).
+    public func recognizePCM8kOffline(_ pcm8k: Data, extraContext: [String] = [], timeoutSeconds: Double = 6.0) -> String? {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU")),
+              recognizer.isAvailable,
+              recognizer.supportsOnDeviceRecognition else {
+            return nil
+        }
+
+        let sampleCount = pcm8k.count / 2
+        guard sampleCount >= 800 else { return nil }
+
+        // Upsample 8 kHz -> 16 kHz Float32 AVAudioPCMBuffer for Apple Speech
+        guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
+              let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(sampleCount * 2)),
+              let ch = buf.floatChannelData?[0] else {
+            return nil
+        }
+        buf.frameLength = AVAudioFrameCount(sampleCount * 2)
+        pcm8k.withUnsafeBytes { raw in
+            let ptr = raw.bindMemory(to: Int16.self)
+            var prev: Float = 0
+            for i in 0..<sampleCount {
+                let x = Float(Int16(littleEndian: ptr[i])) / 32768.0
+                ch[2 * i] = (prev + x) * 0.5
+                ch[2 * i + 1] = x
+                prev = x
+            }
+        }
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = false
+        request.taskHint = .dictation
+        request.contextualStrings = Self.securityContextStrings + extraContext
+        request.append(buf)
+        request.endAudio()
+
+        let sem = DispatchSemaphore(value: 0)
+        var bestText: String?
+        var signaled = false
+
+        let task = recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                bestText = result.bestTranscription.formattedString
+                if result.isFinal && !signaled {
+                    signaled = true
+                    sem.signal()
+                }
+            } else if error != nil && !signaled {
+                signaled = true
+                sem.signal()
+            }
+        }
+
+        if sem.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+            task.cancel()
+        }
+        let trimmed = bestText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Hybrid offline recognition: prefers Apple Neural On-Device Speech (when authorized & enabled),
+    /// seamlessly backed by Vosk if unavailable or empty.
+    public func recognizeHybridOffline(pcm8k: Data, bundleDir: URL, useAppleSpeech: Bool, extraContext: [String] = []) throws -> String {
+        if useAppleSpeech, let appleText = recognizePCM8kOffline(pcm8k, extraContext: extraContext), !appleText.isEmpty {
+            return appleText
+        }
+        return try VoskEngine.shared.recognizePCM8k(pcm8k, bundleDir: bundleDir)
+    }
+}
+
+// MARK: - RuBERT Tiny2 Semantic Search
 
 public final class SemanticBrain {
     public static let shared = SemanticBrain()
 
     private let lock = NSLock()
-    private var _status: Int = 0 // 0=idle, 1=loading, 2=ready, -1=failed
+    private var _status: Int = 0
     private var vocab: [String: Int64] = [:]
     private var baseEmbeddings: [String: [[Float]]] = [:]
     private var customCache: [String: [Float]] = [:]
@@ -380,13 +571,13 @@ public final class SemanticBrain {
     }
 
     private func computeEmbedding(_ text: String, vocab: [String: Int64]) -> [Float]? {
-        var ids: [Int64] = [2] // [CLS]
+        var ids: [Int64] = [2]
         for word in norm(text).split(separator: " ") {
             let chars = Array(word)
             var i = 0
             while i < chars.count {
                 var j = chars.count
-                var tokenID: Int64 = 1 // [UNK]
+                var tokenID: Int64 = 1
                 while j > i {
                     let sub = String(chars[i..<j])
                     let key = i > 0 ? "##" + sub : sub
@@ -403,7 +594,7 @@ public final class SemanticBrain {
             if ids.count >= 48 { break }
         }
         if ids.count > 48 { ids = Array(ids.prefix(48)) }
-        ids.append(3) // [SEP]
+        ids.append(3)
 
         var vec = [Float](repeating: 0, count: 312)
         let ok = ids.withUnsafeBufferPointer { idBuf -> Int32 in
@@ -440,7 +631,7 @@ public final class SemanticBrain {
             for v in vs { rank(k, v) }
         }
         for (k, words) in extra {
-            guard let st = findStep(k), st.group == "Ответ", !st.hints.isEmpty else { continue }
+            guard findStep(k) != nil else { continue }
             for rawW in words.split(separator: ",") {
                 let w = String(rawW)
                 guard w.trimmingCharacters(in: .whitespaces).count >= 4 else { continue }
@@ -448,7 +639,7 @@ public final class SemanticBrain {
                 if let cached = customCache[w] {
                     v = cached
                 } else if let computed = computeEmbedding(w, vocab: vocab) {
-                    if customCache.count > 256 { customCache.removeAll() }
+                    if customCache.count > 512 { customCache.removeAll() }
                     customCache[w] = computed
                     v = computed
                 } else {
@@ -470,34 +661,100 @@ public final class SemanticBrain {
                 second = x
             }
         }
-        if best > 0.67 && (best - second) > 0.035 {
+        if best > 0.65 && (best - second) > 0.03 {
             return result
         }
         return ""
     }
 }
 
+// MARK: - Upgraded OpenVoice V2 Voice Cloner (Wideband 22.05 kHz, VAD, Averaged Embeddings, tau=0.22)
+
 public enum VoiceCloner {
     public static func cloneVoice(
-        referencePCM22k: Data,
+        referencePCM22k rawReference: Data,
+        baseVoice: String,
+        tau: Double,
         store: BookStore,
         onProgress: @escaping (Int, Int) -> Void
     ) throws -> String {
-        guard referencePCM22k.count >= 22050 * 2 * 5,
-              referencePCM22k.count <= 22050 * 2 * 30,
-              referencePCM22k.count % 2 == 0 else {
-            throw NevaError("Нужна запись своего голоса длиной от 5 до 30 секунд.")
+        // Automatically clean silence & select best speech chunk (works on 5s clips OR 10-minute recordings!)
+        let cleanRef = UniversalAudioDecoder.extractCleanSpeechSegment(from: rawReference, maxOutputSeconds: 28.0)
+        guard cleanRef.count >= 22050 * 2 * 4 && cleanRef.count % 2 == 0 else {
+            throw NevaError("Нужно минимум 4–5 секунд чистой речи без музыки.")
         }
+
         var audible = 0
-        referencePCM22k.withUnsafeBytes { raw in
+        cleanRef.withUnsafeBytes { raw in
             let ptr = raw.bindMemory(to: Int16.self)
-            for i in 0..<(referencePCM22k.count / 2) {
+            for i in 0..<(cleanRef.count / 2) {
                 let v = Int16(littleEndian: ptr[i])
-                if v > 350 || v < -350 { audible += 1 }
+                if v > 300 || v < -300 { audible += 1 }
             }
         }
-        guard audible >= 11025 else {
-            throw NevaError("Слышно слишком мало речи.")
+        guard audible >= 8000 else {
+            throw NevaError("В записи слышно слишком мало речи. Запишите ближе к микрофону.")
+        }
+
+        // 1. Extract averaged 256-dim target speaker embedding
+        var targetEmb = [Float](repeating: 0, count: 256)
+        let embOK: Int32 = store.bundleDir.path.withCString { pathPtr in
+            cleanRef.withUnsafeBytes { rawBuf in
+                targetEmb.withUnsafeMutableBufferPointer { embBuf in
+                    guard let sp = rawBuf.bindMemory(to: Int16.self).baseAddress,
+                          let ep = embBuf.baseAddress else { return 0 }
+                    return extractSpeakerEmbedding(pathPtr, sp, Int32(cleanRef.count / 2), 22050, ep)
+                }
+            }
+        }
+        guard embOK != 0 else {
+            throw NevaError("Не удалось извлечь характеристики голоса. Проверьте качество записи.")
+        }
+
+        // 2. Load converter handle with target embedding
+        let handle: UnsafeMutableRawPointer? = store.bundleDir.path.withCString { pathPtr in
+            targetEmb.withUnsafeBufferPointer { embBuf in
+                guard let ep = embBuf.baseAddress else { return nil }
+                return newVoiceWithEmbedding(pathPtr, ep)
+            }
+        }
+        guard let voiceHandle = handle else {
+            throw NevaError("Не удалось открыть OpenVoice. Проверьте свободную память iPhone.")
+        }
+        defer { freeVoice(voiceHandle) }
+
+        // 3. Build averaged source speaker embedding from wideband 22.05 kHz samples of the chosen base voice
+        let safeBase = factorySpeakerOrder.contains(baseVoice) ? baseVoice : "dmitri"
+        var srcConcat = Data()
+        var srcSampleRate = 22050
+        for sampleID in ["hello", "panel", "patrol", "hold_value", "kts_os"] {
+            if let hdURL = store.hdFactoryURL(voice: safeBase, id: sampleID),
+               let dec = try? UniversalAudioDecoder.decode(url: hdURL, targetRate: 22050, maxSeconds: 30, normalize: false) {
+                srcConcat.append(dec.monoPCM)
+            }
+        }
+        if srcConcat.count < 22050 * 2 * 4 {
+            srcSampleRate = 8000
+            srcConcat = Data()
+            for sampleID in ["hello", "panel", "patrol", "agreement"] {
+                if let d = try? store.clip(id: sampleID, forceVoice: safeBase, ignoreOwn: true) {
+                    srcConcat.append(d)
+                }
+            }
+        }
+        var srcEmb = [Float](repeating: 0, count: 256)
+        var hasSrcEmb = false
+        if srcConcat.count >= srcSampleRate * 2 * 3 {
+            let ok: Int32 = store.bundleDir.path.withCString { pathPtr in
+                srcConcat.withUnsafeBytes { rawBuf in
+                    srcEmb.withUnsafeMutableBufferPointer { embBuf in
+                        guard let sp = rawBuf.bindMemory(to: Int16.self).baseAddress,
+                              let ep = embBuf.baseAddress else { return 0 }
+                        return extractSpeakerEmbedding(pathPtr, sp, Int32(srcConcat.count / 2), Int32(srcSampleRate), ep)
+                    }
+                }
+            }
+            hasSrcEmb = (ok != 0)
         }
 
         let folderName = "voice-\(UUID().uuidString.prefix(8).lowercased())"
@@ -508,31 +765,46 @@ public enum VoiceCloner {
             if !keep { try? FileManager.default.removeItem(at: dir) }
         }
 
-        let handle: UnsafeMutableRawPointer? = store.bundleDir.path.withCString { pathPtr in
-            referencePCM22k.withUnsafeBytes { rawBuf in
-                guard let samples = rawBuf.bindMemory(to: Int16.self).baseAddress else { return nil }
-                return newVoice(pathPtr, samples, Int32(referencePCM22k.count / 2))
-            }
-        }
-        guard let voiceHandle = handle else {
-            throw NevaError("Не удалось открыть OpenVoice. Проверьте память iPhone.")
-        }
-        defer { freeVoice(voiceHandle) }
+        // Persist target_se.bin so future edits to custom starting speech / steps convert in ~1 sec!
+        let embData = targetEmb.withUnsafeBytes { Data($0) }
+        try store.saveDataFile(embData, to: dir.appendingPathComponent("target_se.bin"))
 
-        let cap = 22050 * 31
+        let cap = 22050 * 36
         var outSamples = [Int16](repeating: 0, count: cap)
         let total = defaultScenario.count
+        let clampedTau = Float(max(0.10, min(0.45, tau)))
+
         for (idx, s) in defaultScenario.enumerated() {
             onProgress(idx + 1, total)
-            let srcData = try store.clip(id: s.id, forceVoice: "dmitri", ignoreOwn: true)
-            guard srcData.count >= 4000 && srcData.count <= 480000 else {
-                throw NevaError("Проверьте аудио реплик.")
+
+            // Prefer 22.05 kHz HD master clip for dramatically cleaner OpenVoice output!
+            let srcData: Data
+            let srcRate: Int32
+            if let customText = store.book.texts[s.id], !customText.isEmpty,
+               let tts22k = try? SystemTTS.synthesize(variant: safeBase, text: customText, emotion: s.emotion) {
+                srcData = tts22k
+                srcRate = 22050
+            } else if let hdURL = store.hdFactoryURL(voice: safeBase, id: s.id),
+                      let dec = try? UniversalAudioDecoder.decode(url: hdURL, targetRate: 22050, maxSeconds: 35, normalize: false) {
+                srcData = dec.monoPCM
+                srcRate = 22050
+            } else {
+                srcData = try store.clip(id: s.id, forceVoice: safeBase, ignoreOwn: true)
+                srcRate = 8000
             }
+
+            let useAvgSrc = hasSrcEmb && (srcRate == Int32(srcSampleRate))
             let produced: Int32 = srcData.withUnsafeBytes { srcBuf in
                 outSamples.withUnsafeMutableBufferPointer { dstBuf in
                     guard let sp = srcBuf.bindMemory(to: Int16.self).baseAddress,
                           let dp = dstBuf.baseAddress else { return 0 }
-                    return applyVoice(voiceHandle, sp, Int32(srcData.count / 2), dp, Int32(cap))
+                    if useAvgSrc {
+                        return srcEmb.withUnsafeBufferPointer { seBuf in
+                            applyVoiceWithParams(voiceHandle, sp, Int32(srcData.count / 2), srcRate, seBuf.baseAddress, clampedTau, dp, Int32(cap))
+                        }
+                    } else {
+                        return applyVoiceWithParams(voiceHandle, sp, Int32(srcData.count / 2), srcRate, nil, clampedTau, dp, Int32(cap))
+                    }
                 }
             }
             guard produced > 0 else {
@@ -547,13 +819,178 @@ public enum VoiceCloner {
         keep = true
         return folderName
     }
+
+    /// Converts a single PCM utterance (22.05 kHz or 8 kHz) into the active saved cloned voice.
+    public static func convertSingleClip(_ raw: Data, sampleRate: Int32 = 22050, store: BookStore) throws -> Data {
+        guard let embURL = store.cloneTargetEmbeddingURL(),
+              let embData = try? Data(contentsOf: embURL),
+              embData.count == 256 * MemoryLayout<Float>.size else {
+            throw NevaError("Вектор голоса не найден.")
+        }
+        var targetEmb = [Float](repeating: 0, count: 256)
+        _ = targetEmb.withUnsafeMutableBytes { embData.copyBytes(to: $0) }
+
+        let handle: UnsafeMutableRawPointer? = store.bundleDir.path.withCString { pathPtr in
+            targetEmb.withUnsafeBufferPointer { embBuf in
+                guard let ep = embBuf.baseAddress else { return nil }
+                return newVoiceWithEmbedding(pathPtr, ep)
+            }
+        }
+        guard let voiceHandle = handle else {
+            throw NevaError("Не удалось открыть OpenVoice.")
+        }
+        defer { freeVoice(voiceHandle) }
+
+        let cap = 22050 * 36
+        var outSamples = [Int16](repeating: 0, count: cap)
+        let tau = Float(max(0.10, min(0.45, store.book.cloneTau)))
+        let produced: Int32 = raw.withUnsafeBytes { srcBuf in
+            outSamples.withUnsafeMutableBufferPointer { dstBuf in
+                guard let sp = srcBuf.bindMemory(to: Int16.self).baseAddress,
+                      let dp = dstBuf.baseAddress else { return 0 }
+                return applyVoiceWithParams(voiceHandle, sp, Int32(raw.count / 2), sampleRate, nil, tau, dp, Int32(cap))
+            }
+        }
+        guard produced > 0 else {
+            throw NevaError("Не удалось озвучить изменённую фразу вашим голосом.")
+        }
+        return outSamples.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: Int(produced) * 2) }
+    }
+
+    /// Re-clones a single factory step using its 22.05 kHz HD master clip (or 8 kHz fallback).
+    public static func convertDefaultStep(id: String, store: BookStore) throws -> Data {
+        let base = factorySpeakerOrder.contains(store.book.cloneBaseVoice) ? store.book.cloneBaseVoice : "dmitri"
+        if let hdURL = store.hdFactoryURL(voice: base, id: id),
+           let dec = try? UniversalAudioDecoder.decode(url: hdURL, targetRate: 22050, maxSeconds: 35, normalize: false) {
+            return try convertSingleClip(dec.monoPCM, sampleRate: 22050, store: store)
+        }
+        let raw8k = try store.clip(id: id, forceVoice: base, ignoreOwn: true)
+        return try convertSingleClip(raw8k, sampleRate: 8000, store: store)
+    }
 }
 
-// MARK: - iOS System TTS (AVSpeechSynthesizer -> 22050 Hz PCM)
+// MARK: - Emotional iOS System TTS (Prioritizes Apple Premium / Enhanced Neural Russian Voices!)
 
 public enum SystemTTS {
-    public static func synthesize(variant: String, text: String) throws -> Data {
-        let spoken = text.replacingOccurrences(of: " ИИ ", with: " искусственный интеллект ")
+    public static func bestRussianVoice(for variant: String) -> AVSpeechSynthesisVoice? {
+        let allRu = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix("ru") }
+        guard !allRu.isEmpty else { return AVSpeechSynthesisVoice(language: "ru-RU") }
+
+        let preferFemale = (variant == "natasha")
+        let sorted = allRu.sorted { a, b in
+            let qa = qualityRank(a.quality)
+            let qb = qualityRank(b.quality)
+            if qa != qb { return qa > qb }
+            let aMatch = (a.gender == (preferFemale ? .female : .male)) ? 1 : 0
+            let bMatch = (b.gender == (preferFemale ? .female : .male)) ? 1 : 0
+            return aMatch > bMatch
+        }
+        return sorted.first ?? AVSpeechSynthesisVoice(language: "ru-RU")
+    }
+
+    public static func hasEnhancedRussianVoice() -> Bool {
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.lowercased().hasPrefix("ru") }
+            .contains { $0.quality == .enhanced || $0.quality == .premium }
+    }
+
+    private static func qualityRank(_ q: AVSpeechSynthesisVoiceQuality) -> Int {
+        switch q {
+        case .premium: return 3
+        case .enhanced: return 2
+        default: return 1
+        }
+    }
+
+    /// Synthesizes text sentence-by-sentence with dynamic emotional pitch, rate, and human breath pauses at 22.05 kHz.
+    public static func synthesize(variant: String, text: String, emotion: EmotionStyle = .confident) throws -> Data {
+        let normalized = text
+            .replacingOccurrences(of: " ИИ ", with: " искусственный интеллект ")
+            .replacingOccurrences(of: "КТС", with: "ка-тэ-эс")
+            .replacingOccurrences(of: "ОПС", with: "о-пэ-эс")
+            .replacingOccurrences(of: "ГБР", with: "гэ-бэ-эр")
+            .replacingOccurrences(of: "СКУД", with: "скуд")
+            .replacingOccurrences(of: "ЧОП", with: "чоп")
+            .replacingOccurrences(of: " ОС", with: " о-эс")
+            .replacingOccurrences(of: " КП", with: " ка-пэ")
+
+        let sentences = splitSentences(normalized)
+        guard !sentences.isEmpty else {
+            throw NevaError("Введите текст реплики.")
+        }
+
+        var fullPCM = Data()
+        for (idx, sentence) in sentences.enumerated() {
+            let (pitch, rate) = prosody(variant: variant, emotion: emotion, sentence: sentence, index: idx)
+            let chunk = try synthesizeSingle(sentence: sentence, variant: variant, pitch: pitch, rate: rate)
+            fullPCM.append(chunk)
+            // Natural human breath pause between sentences (110–190 ms at 22050 Hz)
+            if idx < sentences.count - 1 {
+                let pauseMs: Double = sentence.hasSuffix("?") ? 170 : (emotion == .empathetic ? 185 : 120)
+                let pauseBytes = Int(22050.0 * pauseMs / 1000.0) * 2
+                fullPCM.append(Data(count: pauseBytes))
+            }
+        }
+        guard fullPCM.count > 6000 else {
+            throw NevaError("Установите русский голос в настройках iPhone или сократите реплику.")
+        }
+        return fullPCM
+    }
+
+    private static func splitSentences(_ text: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if ch == "." || ch == "!" || ch == "?" {
+                let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { result.append(t) }
+                current = ""
+            }
+        }
+        let rem = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rem.isEmpty { result.append(rem) }
+        return result
+    }
+
+    private static func prosody(variant: String, emotion: EmotionStyle, sentence: String, index: Int) -> (pitch: Float, rate: Float) {
+        var pitch: Float = (variant == "natasha") ? 1.04 : (variant == "denis" ? 0.98 : 0.93)
+        var rate: Float = (variant == "denis") ? 0.50 : 0.48
+
+        switch emotion {
+        case .friendly:
+            pitch += 0.03
+            rate += 0.01
+        case .empathetic:
+            pitch -= 0.03
+            rate -= 0.03
+        case .confident:
+            break
+        case .energetic:
+            pitch += 0.04
+            rate += 0.03
+        case .persuasive:
+            pitch += 0.02
+            rate += 0.01
+        case .calm:
+            pitch -= 0.02
+            rate -= 0.02
+        }
+
+        // Dynamic intonation per sentence type
+        if sentence.hasSuffix("?") {
+            pitch += 0.04
+            rate -= 0.01
+        } else if sentence.hasSuffix("!") {
+            pitch += 0.03
+            rate += 0.02
+        } else if index == 0 {
+            pitch += 0.015
+        }
+        return (max(0.75, min(1.35, pitch)), max(0.38, min(0.60, rate)))
+    }
+
+    private static func synthesizeSingle(sentence: String, variant: String, pitch: Float, rate: Float) throws -> Data {
         let sem = DispatchSemaphore(value: 0)
         var collected = Data()
         var succeeded = false
@@ -570,17 +1007,17 @@ public enum SystemTTS {
         DispatchQueue.main.async {
             let synth = AVSpeechSynthesizer()
             speakerRef = synth
-            let utterance = AVSpeechUtterance(string: spoken)
-            guard let voice = AVSpeechSynthesisVoice(language: "ru-RU") else {
+            let utterance = AVSpeechUtterance(string: sentence)
+            guard let voice = bestRussianVoice(for: variant) else {
                 finishSignal()
                 return
             }
             utterance.voice = voice
-            utterance.pitchMultiplier = (variant == "natasha") ? 1.06 : (variant == "denis" ? 0.96 : 0.91)
-            utterance.rate = (variant == "denis") ? 0.49 : 0.47
+            utterance.pitchMultiplier = pitch
+            utterance.rate = rate
             synth.write(utterance) { buffer in
                 guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
-                    if collected.count > 6000 { succeeded = true }
+                    if collected.count > 1000 { succeeded = true }
                     finishSignal()
                     return
                 }
@@ -609,7 +1046,7 @@ public enum SystemTTS {
             }
         }
 
-        let timedOut = sem.wait(timeout: .now() + 50) == .timedOut
+        let timedOut = sem.wait(timeout: .now() + 35) == .timedOut
         DispatchQueue.main.async {
             if timedOut { speakerRef?.stopSpeaking(at: .immediate) }
             speakerRef = nil
@@ -621,7 +1058,340 @@ public enum SystemTTS {
     }
 }
 
-// MARK: - Native Audio File Decoding, WAV Packaging & Microphone Recording
+// MARK: - Real Call Learning Analyzer (Diarization, Style Learning & Manager Voice Extraction)
+
+public struct CallAnalysisOutput {
+    public let call: LearnedCall
+    public let pairs: [LearnedPair]
+    public let summary: String
+}
+
+public enum CallLearningAnalyzer {
+
+    public static func analyzeCall(
+        url: URL,
+        store: BookStore,
+        useAppleSpeech: Bool,
+        onProgress: @escaping (String) -> Void
+    ) throws -> CallAnalysisOutput {
+        onProgress("Читаю файл «\(url.lastPathComponent)»…")
+        let decoded8k = try UniversalAudioDecoder.decode(
+            url: url,
+            targetRate: 8000,
+            maxSeconds: 900,
+            normalize: true,
+            extractStereoTracks: true
+        )
+        let decoded22k = try? UniversalAudioDecoder.decode(
+            url: url,
+            targetRate: 22050,
+            maxSeconds: 900,
+            normalize: true,
+            extractStereoTracks: true
+        )
+
+        let callID = UUID().uuidString
+        let rules = store.rules()
+        let bDir = store.bundleDir
+
+        // Segment into speech turns by natural pauses (>= 0.45s silence)
+        struct RawTurn {
+            let startSec: Double
+            let endSec: Double
+            let pcm8k: Data
+            let pcm22k: Data?
+            let hintRole: String? // "Менеджер" / "Клиент" if stereo separated
+        }
+
+        var rawTurns: [RawTurn] = []
+
+        if let stereo = decoded8k.stereoChannels {
+            // Check whether stereo channels actually hold two distinct speakers (common in Mango call exports!)
+            let leftSegs = segmentByVAD(pcm8k: stereo.left, minSpeechSec: 0.45, minSilenceSec: 0.45, maxTurnSec: 16.0)
+            let rightSegs = segmentByVAD(pcm8k: stereo.right, minSpeechSec: 0.45, minSilenceSec: 0.45, maxTurnSec: 16.0)
+            let isDualTrack = !leftSegs.isEmpty && !rightSegs.isEmpty && abs(leftSegs.count - rightSegs.count) < max(3, (leftSegs.count + rightSegs.count) / 2)
+            if isDualTrack {
+                let left22 = decoded22k?.stereoChannels?.left
+                let right22 = decoded22k?.stereoChannels?.right
+                for seg in leftSegs {
+                    rawTurns.append(RawTurn(
+                        startSec: seg.startSec,
+                        endSec: seg.endSec,
+                        pcm8k: slicePCM(stereo.left, rate: 8000, start: seg.startSec, end: seg.endSec),
+                        pcm22k: left22.map { slicePCM($0, rate: 22050, start: seg.startSec, end: seg.endSec) },
+                        hintRole: "CH_L"
+                    ))
+                }
+                for seg in rightSegs {
+                    rawTurns.append(RawTurn(
+                        startSec: seg.startSec,
+                        endSec: seg.endSec,
+                        pcm8k: slicePCM(stereo.right, rate: 8000, start: seg.startSec, end: seg.endSec),
+                        pcm22k: right22.map { slicePCM($0, rate: 22050, start: seg.startSec, end: seg.endSec) },
+                        hintRole: "CH_R"
+                    ))
+                }
+                rawTurns.sort { $0.startSec < $1.startSec }
+            }
+        }
+
+        if rawTurns.isEmpty {
+            let monoSegs = segmentByVAD(pcm8k: decoded8k.monoPCM, minSpeechSec: 0.45, minSilenceSec: 0.45, maxTurnSec: 16.0)
+            for seg in monoSegs {
+                rawTurns.append(RawTurn(
+                    startSec: seg.startSec,
+                    endSec: seg.endSec,
+                    pcm8k: slicePCM(decoded8k.monoPCM, rate: 8000, start: seg.startSec, end: seg.endSec),
+                    pcm22k: decoded22k.map { slicePCM($0.monoPCM, rate: 22050, start: seg.startSec, end: seg.endSec) },
+                    hintRole: nil
+                ))
+            }
+        }
+
+        guard !rawTurns.isEmpty else {
+            throw NevaError("Не удалось обнаружить речь в записи «\(url.lastPathComponent)».")
+        }
+
+        // Transcribe each turn using Hybrid Offline ASR (Apple On-Device + Vosk)
+        var turns: [LearnedTurn] = []
+        var turnPCMs8k: [Data] = []
+        var turnPCMs22k: [Data?] = []
+        var turnHints: [String?] = []
+
+        for (idx, rt) in rawTurns.enumerated() {
+            let pct = Int(Double(idx + 1) / Double(rawTurns.count) * 100.0)
+            onProgress("Разбираю диалог · \(pct) % (\(idx + 1)/\(rawTurns.count))")
+            guard rt.pcm8k.count >= 3200 else { continue }
+            let txt = (try? AppleSpeechEngine.shared.recognizeHybridOffline(
+                pcm8k: rt.pcm8k,
+                bundleDir: bDir,
+                useAppleSpeech: useAppleSpeech
+            )) ?? ""
+            let cleaned = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+
+            let (_, st) = rules.next(flow: Flow(last: "hello"), input: cleaned) { t, ex in
+                SemanticBrain.shared.matchQuestion(t, extra: ex)
+            }
+            let topicTitle = (st.id == "retry" || st.id == "finish") ? "" : st.title
+            turns.append(LearnedTurn(
+                role: rt.hintRole ?? "",
+                text: cleaned,
+                startSec: rt.startSec,
+                endSec: rt.endSec,
+                detectedTopic: topicTitle
+            ))
+            turnPCMs8k.append(rt.pcm8k)
+            turnPCMs22k.append(rt.pcm22k)
+            turnHints.append(rt.hintRole)
+        }
+
+        guard !turns.isEmpty else {
+            throw NevaError("Не удалось распознать речь в записи «\(url.lastPathComponent)».")
+        }
+
+        // Assign "Менеджер" vs "Клиент" roles intelligently
+        assignSpeakerRoles(&turns, hints: turnHints)
+
+        // Collect clean Manager speech (22.05 kHz) for 1-tap voice cloning directly from call!
+        var managerVoice22k = Data()
+        var managerWords = 0
+        var managerSec = 0.0
+        var objectionReplies = 0
+        var pairs: [LearnedPair] = []
+
+        for i in 0..<turns.count {
+            let t = turns[i]
+            if t.role == "Менеджер" {
+                managerWords += t.text.split(whereSeparator: \.isWhitespace).count
+                managerSec += max(0.3, t.endSec - t.startSec)
+                if let p22 = turnPCMs22k[i], managerVoice22k.count < 22050 * 2 * 40 {
+                    managerVoice22k.append(p22)
+                }
+            } else if i + 1 < turns.count && turns[i + 1].role == "Менеджер" {
+                // Found a Client turn followed by Manager reply -> extract LearnedPair!
+                let clientText = t.text
+                let mgrText = turns[i + 1].text
+                guard clientText.count >= 4 && mgrText.count >= 8 else { continue }
+                let (nextFlow, st) = rules.next(flow: Flow(last: "hello"), input: clientText) { txt, ex in
+                    SemanticBrain.shared.matchQuestion(txt, extra: ex)
+                }
+                let stepID = !nextFlow.part.isEmpty ? nextFlow.part : st.id
+                if stepID != "retry" && stepID != "finish" && stepID != "hello" {
+                    if ["hold_soft", "hold_value", "price", "price_roi", "other", "think", "later", "decline"].contains(stepID) {
+                        objectionReplies += 1
+                    }
+                    // Save actual spoken manager audio clip for this answer!
+                    let clipName = "pair-\(UUID().uuidString.prefix(8).lowercased()).pcm"
+                    let mgrPCM = turnPCMs8k[i + 1]
+                    var savedClip = ""
+                    if mgrPCM.count >= 4000 && mgrPCM.count <= 32 * 16000 {
+                        if (try? store.saveDataFile(mgrPCM, to: store.learnedDir.appendingPathComponent(clipName))) != nil {
+                            savedClip = clipName
+                        }
+                    }
+                    pairs.append(LearnedPair(
+                        clientPhrase: short(clientText, 160),
+                        managerReply: short(mgrText, 320),
+                        stepID: stepID,
+                        audioClipName: savedClip,
+                        applied: false
+                    ))
+                }
+            }
+        }
+
+        // Save extracted manager voice file if >= 4 seconds
+        var managerAudioName = ""
+        if managerVoice22k.count >= 22050 * 2 * 4 {
+            let name = "mgr-\(callID.prefix(8).lowercased()).pcm"
+            if (try? store.saveDataFile(managerVoice22k, to: store.learnedDir.appendingPathComponent(name))) != nil {
+                managerAudioName = name
+            }
+        }
+
+        let wpm: Int
+        if managerSec >= 3.0 {
+            wpm = Int((Double(managerWords) * 60.0 / managerSec).rounded())
+        } else {
+            let allWords = turns.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
+            wpm = Int((Double(allWords) * 60.0 / max(1.0, decoded8k.durationSeconds)).rounded())
+        }
+        let recSpeed = max(90, min(110, Int((100.0 * Double(max(95, wpm)) / 145.0).rounded())))
+        let detectedStyle = objectionReplies >= 3 ? 2 : (objectionReplies >= 1 ? 1 : 0)
+        let styleLabel = detectedStyle == 2 ? "Агрессивный дожим" : (detectedStyle == 1 ? "Баланс 50/50" : "Мягкий")
+
+        let call = LearnedCall(
+            id: callID,
+            fileName: url.lastPathComponent,
+            durationSec: Int(decoded8k.durationSeconds.rounded()),
+            wordsPerMin: wpm,
+            recommendedSpeed: recSpeed,
+            detectedStyle: detectedStyle,
+            turns: turns,
+            extractedPairsCount: pairs.count,
+            managerAudioFile: managerAudioName
+        )
+
+        let summary = "Разобрано реплик: \(turns.count) · Найдено связок «Клиент → Ваш ответ»: \(pairs.count) · Темп: \(wpm) слов/мин (рек. \(recSpeed)%) · Стиль: \(styleLabel)."
+        return CallAnalysisOutput(call: call, pairs: pairs, summary: summary)
+    }
+
+    private struct VADSegment {
+        let startSec: Double
+        let endSec: Double
+    }
+
+    private static func segmentByVAD(pcm8k: Data, minSpeechSec: Double, minSilenceSec: Double, maxTurnSec: Double) -> [VADSegment] {
+        let totalSamples = pcm8k.count / 2
+        let frameLen = 160 // 20 ms at 8000 Hz
+        guard totalSamples >= frameLen * 15 else { return [] }
+
+        var rms = [Float](repeating: 0, count: totalSamples / frameLen)
+        var peak: Float = 0
+        pcm8k.withUnsafeBytes { raw in
+            let ptr = raw.bindMemory(to: Int16.self)
+            for f in 0..<rms.count {
+                var e: Double = 0
+                let base = f * frameLen
+                for j in 0..<frameLen {
+                    let v = Double(Int16(littleEndian: ptr[base + j])) / 32768.0
+                    e += v * v
+                }
+                let r = Float(sqrt(e / Double(frameLen)))
+                rms[f] = r
+                if r > peak { peak = r }
+            }
+        }
+        guard peak > 0.005 else { return [] }
+        let thresh = max(0.015, peak * 0.10)
+        let silenceFrames = Int(minSilenceSec / 0.02)
+        let maxFrames = Int(maxTurnSec / 0.02)
+        let minSpeechFrames = Int(minSpeechSec / 0.02)
+
+        var segs: [VADSegment] = []
+        var inSpeech = false
+        var startFrame = 0
+        var lastVoiced = 0
+
+        for i in 0..<rms.count {
+            let voiced = rms[i] >= thresh
+            if voiced {
+                if !inSpeech {
+                    inSpeech = true
+                    startFrame = max(0, i - 3)
+                }
+                lastVoiced = i
+                if (i - startFrame) >= maxFrames {
+                    segs.append(VADSegment(startSec: Double(startFrame) * 0.02, endSec: Double(i) * 0.02))
+                    inSpeech = false
+                }
+            } else if inSpeech && (i - lastVoiced) >= silenceFrames {
+                let endFrame = min(rms.count, lastVoiced + 5)
+                if (endFrame - startFrame) >= minSpeechFrames {
+                    segs.append(VADSegment(startSec: Double(startFrame) * 0.02, endSec: Double(endFrame) * 0.02))
+                }
+                inSpeech = false
+            }
+        }
+        if inSpeech {
+            let endFrame = min(rms.count, lastVoiced + 5)
+            if (endFrame - startFrame) >= minSpeechFrames {
+                segs.append(VADSegment(startSec: Double(startFrame) * 0.02, endSec: Double(endFrame) * 0.02))
+            }
+        }
+        return segs
+    }
+
+    private static func slicePCM(_ pcm: Data, rate: Int, start: Double, end: Double) -> Data {
+        let sByte = max(0, min(pcm.count, Int(start * Double(rate)) * 2))
+        let eByte = max(sByte, min(pcm.count, Int(end * Double(rate)) * 2))
+        return pcm.subdata(in: sByte..<eByte)
+    }
+
+    private static func assignSpeakerRoles(_ turns: inout [LearnedTurn], hints: [String?]) {
+        func managerScore(_ text: String) -> Int {
+            let n = " " + norm(text) + " "
+            var score = 0
+            let mgrWords = ["добрый день", "меня зовут", "компания", "нева", "звоню", "подскажите", "руководител", "управляющ", "расчет", "предлага", "бесплатн", "экипаж", "подключ", "скину", "отправлю", "инженер"]
+            let cliWords = ["дорого", "не надо", "не нужно", "не интересно", "уже есть", "подумаю", "занят", "сколько стоит", "перезвоните", "не звоните", "у меня", "у нас"]
+            for w in mgrWords where n.contains(w) { score += 2 }
+            for w in cliWords where n.contains(w) { score -= 2 }
+            return score
+        }
+
+        // If stereo channels were tagged CH_L / CH_R, determine which channel is Manager globally
+        if hints.contains("CH_L") && hints.contains("CH_R") {
+            var leftScore = 0
+            var rightScore = 0
+            for i in 0..<turns.count {
+                let sc = managerScore(turns[i].text)
+                if hints[i] == "CH_L" { leftScore += sc }
+                if hints[i] == "CH_R" { rightScore += sc }
+            }
+            let leftIsManager = leftScore >= rightScore
+            for i in 0..<turns.count {
+                if hints[i] == "CH_L" { turns[i].role = leftIsManager ? "Менеджер" : "Клиент" }
+                else { turns[i].role = leftIsManager ? "Клиент" : "Менеджер" }
+            }
+            return
+        }
+
+        // Mono diarization: score cues + natural alternating conversation flow
+        var prevRole = "Клиент"
+        for i in 0..<turns.count {
+            let sc = managerScore(turns[i].text)
+            let role: String
+            if sc > 0 { role = "Менеджер" }
+            else if sc < 0 { role = "Клиент" }
+            else { role = (prevRole == "Менеджер") ? "Клиент" : "Менеджер" }
+            turns[i].role = role
+            prevRole = role
+        }
+    }
+}
+
+// MARK: - Audio Playback Helper & Mic Recorder
 
 public enum AudioHelper {
     public static func pcm8kToWav(_ pcm: Data) -> Data {
@@ -649,93 +1419,15 @@ public enum AudioHelper {
     public static func joinPCMClips(_ clips: [Data]) -> Data {
         var out = Data()
         for clip in clips where !clip.isEmpty {
-            if !out.isEmpty { out.append(Data(count: 1920)) } // 120 ms silence gap at 8kHz 16-bit
+            if !out.isEmpty { out.append(Data(count: 1920)) }
             out.append(clip)
         }
         return out
     }
 
     public static func readAudioFile(url: URL, targetRate: Double = 8000, maxSeconds: Double = 30, normalize: Bool = true) throws -> Data {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attrs[.size] as? Int64, size > 30 * 1024 * 1024 {
-            throw NevaError("Выберите файл меньше 30 МБ.")
-        }
-
-        let file: AVAudioFile
-        do {
-            file = try AVAudioFile(forReading: url)
-        } catch {
-            throw NevaError("Не удалось прочитать запись. Попробуйте WAV, M4A или MP3.")
-        }
-        let srcFormat = file.processingFormat
-        let duration = Double(file.length) / srcFormat.sampleRate
-        guard duration >= 0.25 && duration <= maxSeconds else {
-            throw NevaError("Допустимая длина от 0,25 до \(Int(maxSeconds)) секунд.")
-        }
-        guard let dstFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: 1, interleaved: false),
-              let converter = AVAudioConverter(from: srcFormat, to: dstFormat) else {
-            throw NevaError("Не удалось настроить декодер аудио.")
-        }
-
-        let estimatedFrames = AVAudioFrameCount(duration * targetRate) + 4096
-        guard let outBuf = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: estimatedFrames) else {
-            throw NevaError("Недостаточно памяти для обработки аудио.")
-        }
-
-        var readError: NSError?
-        var doneReading = false
-        let status = converter.convert(to: outBuf, error: &readError) { packetCount, outStatus in
-            if doneReading {
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            let cap = min(packetCount, 16384)
-            guard let inBuf = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: cap) else {
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            do {
-                try file.read(into: inBuf)
-                if inBuf.frameLength == 0 {
-                    doneReading = true
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
-                outStatus.pointee = .haveData
-                return inBuf
-            } catch {
-                doneReading = true
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-        }
-        guard status != .error, let ch = outBuf.floatChannelData?[0] else {
-            throw NevaError("Не удалось прочитать аудиофайл.")
-        }
-
-        let frameCount = Int(outBuf.frameLength)
-        var gain: Float = 1.0
-        if normalize {
-            var peak: Float = 0.001
-            for i in 0..<frameCount {
-                let a = abs(ch[i])
-                if a > peak { peak = a }
-            }
-            gain = min(4.0, 0.91 / peak)
-        }
-
-        var pcm = Data(count: frameCount * 2)
-        pcm.withUnsafeMutableBytes { raw in
-            let dst = raw.bindMemory(to: Int16.self)
-            for i in 0..<frameCount {
-                let scaled = max(-1.0, min(1.0, ch[i] * gain))
-                dst[i] = Int16((scaled * 32767.0).rounded()).littleEndian
-            }
-        }
-        return pcm
+        let dec = try UniversalAudioDecoder.decode(url: url, targetRate: targetRate, maxSeconds: maxSeconds, normalize: normalize)
+        return dec.monoPCM
     }
 
     public static func waveformBars(from pcm8k: Data, count: Int = 60) -> [CGFloat] {
@@ -805,12 +1497,12 @@ public final class MicRecorder: NSObject {
     public func currentPower() -> CGFloat {
         guard let rec = recorder, rec.isRecording else { return 0.1 }
         rec.updateMeters()
-        let db = rec.averagePower(forChannel: 0) // -160 ... 0
+        let db = rec.averagePower(forChannel: 0)
         let linear = max(0.08, min(1.0, (Double(db) + 50.0) / 50.0))
         return CGFloat(linear)
     }
 
-    public func stopAndReadPCM(targetRate: Double = 8000, maxSeconds: Double = 30) throws -> Data {
+    public func stopAndReadPCM(targetRate: Double = 8000, maxSeconds: Double = 35) throws -> Data {
         recorder?.stop()
         recorder = nil
         defer {

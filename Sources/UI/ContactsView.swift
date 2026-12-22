@@ -289,7 +289,7 @@ struct ImportExcelSheet: View {
                     Button("Закрыть") { isPresented = false }
                 }
             }
-            .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [xlsxType, .data], allowsMultipleSelection: false) { res in
+            .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { res in
                 if case .success(let urls) = res, let u = urls.first {
                     isPresented = false
                     vm.importExcel(url: u)

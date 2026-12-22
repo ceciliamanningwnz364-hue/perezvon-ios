@@ -9,7 +9,6 @@ struct TelephonyView: View {
     @State private var capacity: Int = 5000
     @State private var styleMode: Int = 1
     @State private var tempoRate: Int = 100
-    @State private var loadedSettings = false
 
     var body: some View {
         NavigationStack {
@@ -84,7 +83,7 @@ struct TelephonyView: View {
                 } header: {
                     Text("Тест на свой номер")
                 } footer: {
-                    Text("Проверьте качество звука и диалог на своём телефоне. Действует тариф Mango. Во время разговора оставьте приложение открытым и не блокируйте iPhone.")
+                    Text("Проверьте качество звука и отработку возражений на своём телефоне. Во время разговора держите приложение открытым.")
                 }
 
                 Section {
@@ -102,10 +101,10 @@ struct TelephonyView: View {
                     Stepper("Следующая карточка: \(nextDelay == 0 ? "выкл" : "\(nextDelay) с")", value: $nextDelay, in: 0...300, step: 5)
                     Stepper("Лимит контактов: \(capacity)", value: $capacity, in: 100...5000, step: 100)
 
-                    Picker("Стиль", selection: $styleMode) {
-                        Text("Мягкий · больше вопросов").tag(0)
-                        Text("Баланс 50/50").tag(1)
-                        Text("Уверенный · раньше расчёт").tag(2)
+                    Picker("Стиль и удержание", selection: $styleMode) {
+                        Text("Мягкий · 1 удержание").tag(0)
+                        Text("Баланс 50/50 · 2 удержания + КП").tag(1)
+                        Text("Агрессивный · 4 ступени дожима").tag(2)
                     }
 
                     Stepper("Скорость речи: \(tempoRate)%", value: $tempoRate, in: 90...110, step: 1)
@@ -124,22 +123,34 @@ struct TelephonyView: View {
                 } header: {
                     Text("Настройки разговора")
                 } footer: {
-                    Text("Пауза задаёт порог тишины. Следующий вызов всегда нужно подтвердить вручную.")
+                    Text("В агрессивном режиме бот удерживает клиента на «нет/не надо/дорого/подумаю» до 4 ступеней. При жёстком «не звоните больше» номер сразу уходит в стоп-лист.")
                 }
 
-                Section("Локальный режим") {
+                Section("Офлайн-распознавание речи") {
+                    Toggle("Apple Neural Speech (офлайн)", isOn: Binding(
+                        get: { vm.book.appleSpeechEnabled },
+                        set: { vm.setAppleSpeechEnabled($0) }
+                    ))
                     HStack {
-                        Text("Распознавание Vosk")
+                        Text("Apple On-Device (ru-RU)")
                         Spacer()
                         StatusBadge(
-                            vm.modelStatus == "Готово" ? "Готово" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Ошибка"),
+                            vm.appleSpeechAvailable ? "Готов" : "Запасной Vosk",
+                            color: vm.appleSpeechAvailable ? NevaTheme.accent : .secondary
+                        )
+                    }
+                    HStack {
+                        Text("Vosk ASR (400+ терминов)")
+                        Spacer()
+                        StatusBadge(
+                            vm.modelStatus == "Готово" ? "Готов" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Ошибка"),
                             color: vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger)
                         )
                     }
                     if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
                         Button("Повторить загрузку модели") { vm.startVoskLoad() }
                     }
-                    Text("Распознавание работает локально на iPhone без API и подписки. Речь клиента не сохраняется в аудиофайл. Звонок проходит через Mango по SIP/UDP и RTP G.711 без шифрования.")
+                    Text("Работает 100% локально на iPhone без API-ключей и подписок. Понимает КТС, ОС, ОПС, ГБР, СКУД и КП.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -161,6 +172,5 @@ struct TelephonyView: View {
         capacity = s.limit
         styleMode = s.style
         tempoRate = s.speed
-        loadedSettings = true
     }
 }

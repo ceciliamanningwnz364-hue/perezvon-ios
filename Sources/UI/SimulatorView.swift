@@ -5,21 +5,40 @@ struct SimulatorView: View {
     @State private var inputText = ""
 
     private let quickChips = [
-        "Да, удобно",
-        "Квартиру",
-        "Сколько стоит в Москве?",
-        "Как работает сигнализация?",
-        "Это дорого",
+        "Мне нужно КТС ОС",
+        "Нет, не надо",
+        "Мне не интересно",
+        "Дорого",
         "Уже есть охрана",
+        "Я подумаю",
+        "Директора нет, я секретарь",
+        "Да, я руководитель",
+        "Скиньте КП в WhatsApp",
+        "Сколько стоит в Москве?",
         "Сейчас занят",
-        "Да, хочу",
-        "Нет, спасибо",
+        "Да, давайте расчёт",
         "Больше не звоните",
     ]
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                // Quick sales mode selector right inside Simulator
+                Picker("Режим", selection: Binding(
+                    get: { vm.effectiveSettings.style },
+                    set: { vm.setSalesStyle($0) }
+                )) {
+                    Text("Мягкий").tag(0)
+                    Text("50/50").tag(1)
+                    Text("Агрессивный").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.white)
+
+                Divider()
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 12) {
@@ -64,7 +83,7 @@ struct SimulatorView: View {
 
                 // Text & Voice Input Bar
                 HStack(spacing: 8) {
-                    TextField("Ответ клиента", text: $inputText)
+                    TextField("Ответ клиента (или микрофон)", text: $inputText)
                         .textFieldStyle(.roundedBorder)
                         .disabled(vm.simEnded || vm.simResponding || vm.isRecordingSim)
                         .onSubmit { sendTyped() }

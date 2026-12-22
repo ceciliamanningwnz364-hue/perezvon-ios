@@ -1,18 +1,53 @@
 import Foundation
 
-private final class VoskSpeechPair: SpeechRecognizerPair {
+private final class HybridVoskApplePair: SpeechRecognizerPair {
     private let exact: VoskDecoder
     private let free: VoskDecoder
+    private let useAppleSpeech: Bool
+    private var capturedPCM8k = Data()
+    private var voskFreeAccum = ""
 
-    init(extras: [String: String], bundleDir: URL) throws {
+    init(extras: [String: String], bundleDir: URL, useAppleSpeech: Bool) throws {
         self.exact = try VoskEngine.shared.newGrammarDecoder(extras: extras, bundleDir: bundleDir)
         self.free = try VoskEngine.shared.newOpenDecoder(bundleDir: bundleDir)
+        self.useAppleSpeech = useAppleSpeech && AppleSpeechEngine.shared.isOnDeviceAvailable
+        self.capturedPCM8k.reserveCapacity(8000 * 2 * 10)
     }
 
-    func feedExact(_ samples: [Int16]) throws -> String { try exact.feed(samples) }
-    func feedFree(_ samples: [Int16]) throws -> String { try free.feed(samples) }
-    func finishExact() -> String { exact.finish() }
-    func finishFree() -> String { free.finish() }
+    func feedExact(_ samples: [Int16]) throws -> String {
+        if useAppleSpeech && capturedPCM8k.count < 8000 * 2 * 14 {
+            samples.withUnsafeBufferPointer { buf in
+                if let p = buf.baseAddress {
+                    capturedPCM8k.append(UnsafeBufferPointer(start: p, count: buf.count))
+                }
+            }
+        }
+        return try exact.feed(samples)
+    }
+
+    func feedFree(_ samples: [Int16]) throws -> String {
+        let partial = try free.feed(samples)
+        if useAppleSpeech {
+            if !partial.isEmpty { voskFreeAccum += " " + partial }
+            return ""
+        }
+        return partial
+    }
+
+    func finishExact() -> String {
+        exact.finish()
+    }
+
+    func finishFree() -> String {
+        let voskTail = free.finish()
+        let voskFull = (voskFreeAccum + " " + voskTail).trimmingCharacters(in: .whitespaces)
+        if useAppleSpeech && capturedPCM8k.count >= 1600,
+           let appleText = AppleSpeechEngine.shared.recognizePCM8kOffline(capturedPCM8k, timeoutSeconds: 2.2),
+           !appleText.isEmpty {
+            return appleText
+        }
+        return useAppleSpeech ? voskFull : voskTail
+    }
 }
 
 public final class SIPWarmPool: @unchecked Sendable {
@@ -70,9 +105,9 @@ public final class SIPWarmPool: @unchecked Sendable {
 }
 
 public enum CallRunner {
-    public static func makeVoskDecoderFactory(bundleDir: URL) -> ([String: String]) throws -> SpeechRecognizerPair {
+    public static func makeVoskDecoderFactory(bundleDir: URL, useAppleSpeech: Bool = true) -> ([String: String]) throws -> SpeechRecognizerPair {
         return { extras in
-            try VoskSpeechPair(extras: extras, bundleDir: bundleDir)
+            try HybridVoskApplePair(extras: extras, bundleDir: bundleDir, useAppleSpeech: useAppleSpeech)
         }
     }
 }

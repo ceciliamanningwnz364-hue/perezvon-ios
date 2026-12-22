@@ -88,6 +88,8 @@ xcrun --sdk iphoneos swiftc \
   -framework CoreFoundation \
   -framework AVFoundation \
   -framework AudioToolbox \
+  -framework CoreMedia \
+  -framework Speech \
   -framework Accelerate \
   -framework Security \
   -framework CoreGraphics \
@@ -135,7 +137,7 @@ cat > "$APP/Info.plist" << 'PLIST'
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>4.0.0</string>
+  <string>5.0.0</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>CFBundleSupportedPlatforms</key>
@@ -174,6 +176,8 @@ cat > "$APP/Info.plist" << 'PLIST'
   </array>
   <key>NSMicrophoneUsageDescription</key>
   <string>Микрофон нужен для тренажёра, записи реплик и создания голоса.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Офлайн-распознавание речи Apple улучшает понимание диалога, терминов КТС/ОС и разбор ваших звонков.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Доступ нужен для соединения с локальной IP-телефонией.</string>
   <key>NSAppTransportSecurity</key>
@@ -191,6 +195,9 @@ plutil -convert binary1 "$APP/Info.plist"
 cp ios/Icon60@2x.png ios/Icon60@3x.png "$APP/"
 cp examples.json "$APP/"
 cp -R voices "$APP/voices"
+if [[ -d voices_hd ]]; then
+  cp -R voices_hd "$APP/voices_hd"
+fi
 cp -R Notices "$APP/Notices"
 for f in converter.onnx ref_encoder.onnx model.onnx vocab.txt; do
   cp "$D/resources/$f" "$APP/$f"

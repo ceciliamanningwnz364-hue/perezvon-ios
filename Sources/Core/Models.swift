@@ -6,6 +6,15 @@ public struct NevaError: LocalizedError, Sendable {
     public var errorDescription: String? { message }
 }
 
+public enum EmotionStyle: String, Codable, Sendable {
+    case friendly     // Тёплое, живое приветствие
+    case empathetic   // Понимание, снятие напряжения (дорого, подумаю, нет)
+    case confident    // Уверенная экспертная аргументация (КТС, ОС, ГБР, тарифы)
+    case energetic    // Перехват инициативы и активный дожим
+    case persuasive   // Закрытие на расчёт / КП / перезвон
+    case calm         // Спокойное уважительное прощание
+}
+
 public struct Step: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -13,6 +22,7 @@ public struct Step: Codable, Identifiable, Equatable, Sendable {
     public var text: String
     public let hints: String
     public var end: String
+    public var emotion: EmotionStyle
 
     enum CodingKeys: String, CodingKey {
         case id = "ID"
@@ -21,15 +31,36 @@ public struct Step: Codable, Identifiable, Equatable, Sendable {
         case text = "Text"
         case hints = "Hints"
         case end = "End"
+        case emotion = "Emotion"
     }
 
-    public init(id: String, title: String, group: String, text: String, hints: String = "", end: String = "") {
+    public init(
+        id: String,
+        title: String,
+        group: String,
+        text: String,
+        hints: String = "",
+        end: String = "",
+        emotion: EmotionStyle = .confident
+    ) {
         self.id = id
         self.title = title
         self.group = group
         self.text = text
         self.hints = hints
         self.end = end
+        self.emotion = emotion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        group = try c.decode(String.self, forKey: .group)
+        text = try c.decode(String.self, forKey: .text)
+        hints = try c.decodeIfPresent(String.self, forKey: .hints) ?? ""
+        end = try c.decodeIfPresent(String.self, forKey: .end) ?? ""
+        emotion = try c.decodeIfPresent(EmotionStyle.self, forKey: .emotion) ?? .confident
     }
 }
 
@@ -44,6 +75,15 @@ public struct Flow: Codable, Equatable, Sendable {
     public var repeated: Bool = false
     public var object: String = ""
     public var later: Bool = false
+    // Multi-stage objection & retention tracking
+    public var declineCount: Int = 0
+    public var priceCount: Int = 0
+    public var otherCount: Int = 0
+    public var thinkCount: Int = 0
+    public var laterCount: Int = 0
+    public var lprPassed: Bool = false
+    public var serviceRequested: String = ""
+    public var kpRequested: Bool = false
 
     public init(
         last: String = "",
@@ -55,7 +95,15 @@ public struct Flow: Codable, Equatable, Sendable {
         turns: Int = 0,
         repeated: Bool = false,
         object: String = "",
-        later: Bool = false
+        later: Bool = false,
+        declineCount: Int = 0,
+        priceCount: Int = 0,
+        otherCount: Int = 0,
+        thinkCount: Int = 0,
+        laterCount: Int = 0,
+        lprPassed: Bool = false,
+        serviceRequested: String = "",
+        kpRequested: Bool = false
     ) {
         self.last = last
         self.part = part
@@ -67,6 +115,14 @@ public struct Flow: Codable, Equatable, Sendable {
         self.repeated = repeated
         self.object = object
         self.later = later
+        self.declineCount = declineCount
+        self.priceCount = priceCount
+        self.otherCount = otherCount
+        self.thinkCount = thinkCount
+        self.laterCount = laterCount
+        self.lprPassed = lprPassed
+        self.serviceRequested = serviceRequested
+        self.kpRequested = kpRequested
     }
 }
 
@@ -74,7 +130,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var delay: Int = 350
     public var next: Int = 10
     public var limit: Int = 5000
-    public var style: Int = 1
+    public var style: Int = 1 // 0 = Мягкий, 1 = Баланс 50/50, 2 = Агрессивный дожим
     public var speed: Int = 100
 
     enum CodingKeys: String, CodingKey {
@@ -94,6 +150,88 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let defaults = Settings(delay: 350, next: 10, limit: 5000, style: 1, speed: 100)
+}
+
+// MARK: - Call Analysis & Manager Style Learning Models
+
+public struct LearnedTurn: Codable, Identifiable, Equatable, Sendable {
+    public var id: String = UUID().uuidString
+    public var role: String // "Менеджер" или "Клиент"
+    public var text: String
+    public var startSec: Double
+    public var endSec: Double
+    public var detectedTopic: String
+
+    public init(id: String = UUID().uuidString, role: String, text: String, startSec: Double, endSec: Double, detectedTopic: String = "") {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.startSec = startSec
+        self.endSec = endSec
+        self.detectedTopic = detectedTopic
+    }
+}
+
+public struct LearnedPair: Codable, Identifiable, Equatable, Sendable {
+    public var id: String = UUID().uuidString
+    public var clientPhrase: String
+    public var managerReply: String
+    public var stepID: String
+    public var audioClipName: String // optional real manager voice clip saved in data/learned/
+    public var applied: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        clientPhrase: String,
+        managerReply: String,
+        stepID: String,
+        audioClipName: String = "",
+        applied: Bool = false
+    ) {
+        self.id = id
+        self.clientPhrase = clientPhrase
+        self.managerReply = managerReply
+        self.stepID = stepID
+        self.audioClipName = audioClipName
+        self.applied = applied
+    }
+}
+
+public struct LearnedCall: Codable, Identifiable, Equatable, Sendable {
+    public var id: String = UUID().uuidString
+    public var fileName: String
+    public var date: String
+    public var durationSec: Int
+    public var wordsPerMin: Int
+    public var recommendedSpeed: Int
+    public var detectedStyle: Int // 0 = Мягкий, 1 = Баланс 50/50, 2 = Агрессивный
+    public var turns: [LearnedTurn]
+    public var extractedPairsCount: Int
+    public var managerAudioFile: String // extracted clean manager voice PCM (22050 Hz) for cloning
+
+    public init(
+        id: String = UUID().uuidString,
+        fileName: String,
+        date: String = timestampNow(),
+        durationSec: Int,
+        wordsPerMin: Int,
+        recommendedSpeed: Int,
+        detectedStyle: Int,
+        turns: [LearnedTurn],
+        extractedPairsCount: Int,
+        managerAudioFile: String = ""
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.date = date
+        self.durationSec = durationSec
+        self.wordsPerMin = wordsPerMin
+        self.recommendedSpeed = recommendedSpeed
+        self.detectedStyle = detectedStyle
+        self.turns = turns
+        self.extractedPairsCount = extractedPairsCount
+        self.managerAudioFile = managerAudioFile
+    }
 }
 
 public struct Person: Codable, Identifiable, Equatable, Sendable {
@@ -222,6 +360,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
 
 public struct Book: Codable, Equatable, Sendable {
     public var clone: String = ""
+    public var cloneBaseVoice: String = "dmitri"
+    public var cloneTau: Double = 0.22
     public var settings: Settings = .defaults
     public var voice: String = "dmitri"
     public var own: [String: Bool] = [:]
@@ -231,9 +371,14 @@ public struct Book: Codable, Equatable, Sendable {
     public var journal: [Entry] = []
     public var excluded: [String: Bool] = [:]
     public var extra: [String: String] = [:]
+    public var learnedCalls: [LearnedCall] = []
+    public var learnedPairs: [LearnedPair] = []
+    public var appleSpeechEnabled: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case clone = "Clone"
+        case cloneBaseVoice = "CloneBaseVoice"
+        case cloneTau = "CloneTau"
         case settings = "Settings"
         case voice = "Voice"
         case own = "Own"
@@ -243,6 +388,9 @@ public struct Book: Codable, Equatable, Sendable {
         case journal = "Journal"
         case excluded = "Excluded"
         case extra = "Extra"
+        case learnedCalls = "LearnedCalls"
+        case learnedPairs = "LearnedPairs"
+        case appleSpeechEnabled = "AppleSpeechEnabled"
     }
 
     public init() {}
@@ -250,6 +398,8 @@ public struct Book: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         clone = try c.decodeIfPresent(String.self, forKey: .clone) ?? ""
+        cloneBaseVoice = try c.decodeIfPresent(String.self, forKey: .cloneBaseVoice) ?? "dmitri"
+        cloneTau = try c.decodeIfPresent(Double.self, forKey: .cloneTau) ?? 0.22
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? .defaults
         voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? "dmitri"
         own = try c.decodeIfPresent([String: Bool].self, forKey: .own) ?? [:]
@@ -259,6 +409,9 @@ public struct Book: Codable, Equatable, Sendable {
         journal = try c.decodeIfPresent([Entry].self, forKey: .journal) ?? []
         excluded = try c.decodeIfPresent([String: Bool].self, forKey: .excluded) ?? [:]
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
+        learnedCalls = try c.decodeIfPresent([LearnedCall].self, forKey: .learnedCalls) ?? []
+        learnedPairs = try c.decodeIfPresent([LearnedPair].self, forKey: .learnedPairs) ?? []
+        appleSpeechEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleSpeechEnabled) ?? true
     }
 }
 
@@ -336,7 +489,7 @@ public func normalizePhone(_ raw: String) -> String {
     }
     guard p.count == 10 else { return "" }
     let bytes = Array(p.utf8)
-    guard let first = bytes.first, first == 51 || first == 52 || first == 56 || first == 57 else { // '3','4','8','9'
+    guard let first = bytes.first, first == 51 || first == 52 || first == 56 || first == 57 else {
         return ""
     }
     for b in bytes {

@@ -15,30 +15,135 @@ final class NoopSpeechPair: SpeechRecognizerPair {
 }
 
 func testDecisionsAndRegions() {
-    let rules = Rules()
+    let rules = Rules(style: 1) // Default: Баланс 50/50
     let cases: [(String, String)] = [
+        // Immediate opt-out ALWAYS goes to block
         ("Больше не звоните, да?", "block"),
         ("Вы ошиблись номером", "block"),
         ("Я не оставляла заявку", "block"),
+        ("Не надо мне звонить!", "block"),
+        ("больше не перезванивайте", "block"),
+        // Security products & ASR phonetic variants NEVER drop to finish/decline
+        ("Мне нужно КТС ОС", "kts_os"),
+        ("мне нужно ка тэ эс о эс", "kts_os"),
+        ("нужна тревожка и охранка", "kts_os"),
+        ("Мне нужна КТС", "kts_only"),
+        ("Нужна охранная сигнализация ОС", "os_only"),
+        ("Нужна ОПС по требованиям МЧС", "ops_fire"),
+        ("Нужен СКУД на две двери", "skud"),
+        ("Скиньте КП в ватсап", "messenger"),
+        ("Директора нет, я секретарь", "lpr_gatekeeper"),
+        ("Да, я руководитель", "object"),
+        // Soft refusals trigger Retention (hold_soft), NOT immediate decline
+        ("Не хочу", "hold_soft"),
+        ("Нет, спасибо", "hold_soft"),
+        ("Нет, не надо", "hold_soft"),
+        ("Мне не интересно", "hold_soft"),
+        // Standard objections & intents
         ("давайте, но у меня уже стоит сигнализация", "other"),
         ("Сколько стоит?", "city"),
         ("Нет времени", "later"),
-        ("Не надо мне звонить!", "block"),
-        ("Не хочу", "decline"),
         ("дороговато", "price"),
-        ("Нет, спасибо", "decline"),
-        ("Нет", "decline"),
         ("Подумаю", "think"),
         ("у нас магазин", "offer"),
         ("хочу поговорить с человеком", "lead"),
         ("Сейчас неудобно", "later"),
         ("дом", "offer"),
         ("Просто интересуюсь", "retry"),
-        ("больше не перезванивайте", "block"),
     ]
     for (word, want) in cases {
         let (_, s) = rules.next(flow: Flow(last: "hello"), input: word)
         expect(s.id == want, "'\(word)' => \(s.id), expected \(want)")
+    }
+
+    // 3-Mode Retention Engine ("Нет / не надо / не интересно")
+    // Soft mode (style 0): 1 hold attempt -> decline
+    do {
+        let softRules = Rules(style: 0)
+        var f = Flow(last: "hello")
+        var s: Step
+        (f, s) = softRules.next(flow: f, input: "Нет, не надо")
+        expect(s.id == "hold_soft", "soft 1st refusal => \(s.id)")
+        (f, s) = softRules.next(flow: f, input: "Нет, не интересно")
+        expect(s.id == "decline", "soft 2nd refusal => \(s.id)")
+    }
+
+    // 50/50 mode (style 1): 2 hold attempts -> decline
+    do {
+        let midRules = Rules(style: 1)
+        var f = Flow(last: "hello")
+        var s: Step
+        (f, s) = midRules.next(flow: f, input: "Нет, не надо")
+        expect(s.id == "hold_soft", "50/50 1st refusal => \(s.id)")
+        (f, s) = midRules.next(flow: f, input: "Не нужно")
+        expect(s.id == "hold_value", "50/50 2nd refusal => \(s.id)")
+        // If client agrees on 2nd hold -> converts into lead (closing)!
+        let (fYes, sYes) = midRules.next(flow: f, input: "Да, давайте скиньте")
+        expect(sYes.id == "closing" && fYes.agreed, "50/50 conversion from hold_value => \(sYes.id)")
+        // If client refuses a 3rd time -> polite decline
+        (f, s) = midRules.next(flow: f, input: "Нет, спасибо")
+        expect(s.id == "decline", "50/50 3rd refusal => \(s.id)")
+    }
+
+    // Aggressive mode (style 2): 4 hold attempts -> decline
+    do {
+        let aggRules = Rules(style: 2)
+        var f = Flow(last: "hello")
+        for want in ["hold_soft", "hold_value", "hold_audit", "hold_last", "decline"] {
+            let s: Step
+            (f, s) = aggRules.next(flow: f, input: "Нет, не надо")
+            expect(s.id == want, "aggressive hold chain => \(s.id), expected \(want)")
+        }
+    }
+
+    // Multi-stage objections: дорого / уже есть охрана / подумаю / занят
+    do {
+        let mid = Rules(style: 1)
+        var fp = Flow(last: "offer")
+        for want in ["price", "price_roi", "budget", "price_promo"] {
+            let s: Step
+            (fp, s) = mid.next(flow: fp, input: "Это слишком дорого")
+            expect(s.id == want, "price ladder => \(s.id), expected \(want)")
+        }
+
+        let agg = Rules(style: 2)
+        var fo = Flow(last: "hello")
+        for want in ["other", "other_switch", "other_backup"] {
+            let s: Step
+            (fo, s) = agg.next(flow: fo, input: "У нас уже есть охрана")
+            expect(s.id == want, "other ladder => \(s.id), expected \(want)")
+        }
+
+        var ft = Flow(last: "ask")
+        for want in ["think", "think_real", "think_kp"] {
+            let s: Step
+            (ft, s) = agg.next(flow: ft, input: "Я подумаю")
+            expect(s.id == want, "think ladder => \(s.id), expected \(want)")
+        }
+
+        var fl = Flow(last: "hello")
+        for want in ["later", "later_short"] {
+            let s: Step
+            (fl, s) = agg.next(flow: fl, input: "Сейчас занят")
+            expect(s.id == want, "later ladder => \(s.id), expected \(want)")
+        }
+    }
+
+    // Full KТС + ОС dialog flow -> Moscow pricing -> lead
+    do {
+        var f = Flow()
+        for (input, want) in [
+            ("", "hello"),
+            ("Мне нужно КТС ОС", "kts_os"),
+            ("Москва, магазин", "ask"),
+            ("Да, давайте расчёт", "closing"),
+            ("Спасибо, до свидания", "thanks"),
+        ] {
+            let st: Step
+            (f, st) = rules.next(flow: f, input: input)
+            expect(st.id == want, "kts_os chain '\(input)' => \(st.id), expected \(want)")
+        }
+        expect(f.object == "Бизнес" && f.region == "msk" && f.agreed, "kts_os context lost")
     }
 
     var f = Flow()
@@ -75,7 +180,7 @@ func testDecisionsAndRegions() {
         (f2, st) = rules.next(flow: f2, input: input)
         expect(st.id == want, "region flow '\(input)' => \(st.id), expected \(want)")
     }
-    print("✓ testDecisionsAndRegions passed")
+    print("✓ testDecisionsAndRegions passed (62 steps, КТС/ОС, 3-mode retention, multi-stage objections)")
 }
 
 func testPhoneAndSIPConfig() {
@@ -109,7 +214,7 @@ func testPhoneAndSIPConfig() {
     print("✓ testPhoneAndSIPConfig passed")
 }
 
-func testBookXLSXBranchesAndVoices() throws {
+func testBookXLSXBranchesLearningAndVoices() throws {
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("neva-test-\(UUID().uuidString)", isDirectory: true)
     let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
     let repoRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -117,8 +222,50 @@ func testBookXLSXBranchesAndVoices() throws {
 
     let store = try BookStore(dataDir: dataDir, bundleDir: repoRoot)
     expect(store.speaker() == "dmitri", "default speaker should be dmitri")
+    expect(defaultScenario.count == 62, "expected 62 scenario steps, got \(defaultScenario.count)")
+    expect(!defaultScenario[0].text.lowercased().contains("робот") && !defaultScenario[0].text.lowercased().contains("помощник"),
+           "opening greeting must not mention AI/assistant")
 
-    // Check all factory voices exist and are valid
+    // Check unrestricted custom starting speech editing (no forced "робот"/"ИИ" words!)
+    var synthetic22k = Data(count: 22050 * 2 * 2) // 2s sine tone at 22050 Hz
+    synthetic22k.withUnsafeMutableBytes { raw in
+        let ptr = raw.bindMemory(to: Int16.self)
+        for i in 0..<(22050 * 2) {
+            let v = sin(Double(i) * 2.0 * Double.pi * 440.0 / 22050.0) * 18000.0
+            ptr[i] = Int16(v).littleEndian
+        }
+    }
+    let customIntro = "Добрый день! Меня зовут Алексей, звоню по срочному вопросу безопасности. Соедините с директором?"
+    try store.changeText(id: "hello", text: customIntro) { _, _, _ in synthetic22k }
+    expect(store.script()[0].text == customIntro, "custom starting speech not saved")
+    // Revert back to default so voice checks inspect factory clips
+    try store.changeText(id: "hello", text: defaultScenario[0].text) { _, _, _ in synthetic22k }
+
+    // Check Call Learning persistence & automatic RuBERT/Vosk vocabulary enrichment
+    let pair = LearnedPair(
+        clientPhrase: "нужна пожарка с сертификатом для проверки",
+        managerReply: "Да, делаем полный пакет ОПС с актами для МЧС.",
+        stepID: "ops_fire"
+    )
+    let learnedCall = LearnedCall(
+        fileName: "call_001.mp3",
+        durationSec: 95,
+        wordsPerMin: 150,
+        recommendedSpeed: 103,
+        detectedStyle: 2,
+        turns: [
+            LearnedTurn(role: "Менеджер", text: "Добрый день", startSec: 0, endSec: 2),
+            LearnedTurn(role: "Клиент", text: pair.clientPhrase, startSec: 2.5, endSec: 5.5),
+        ],
+        extractedPairsCount: 1
+    )
+    try store.addLearnedCall(learnedCall, newPairs: [pair])
+    expect(store.book.learnedCalls.count == 1 && store.book.learnedPairs.count == 1, "call learning save failed")
+    expect(store.book.extra["ops_fire"]?.contains("сертификатом") == true, "extra vocab not enriched from learned pair")
+    let (_, learnedStep) = store.rules().next(flow: Flow(last: "hello"), input: "нам нужен сертификат для проверки")
+    expect(learnedStep.id == "ops_fire", "learned pair did not route to ops_fire, got \(learnedStep.id)")
+
+    // Check all factory voices exist and are valid (62 steps x 3 voices = 186 clips)
     var uniqueClips = Set<Data>()
     for v in factorySpeakerOrder {
         try store.setVoice(v)
@@ -132,6 +279,17 @@ func testBookXLSXBranchesAndVoices() throws {
     }
     expect(uniqueClips.count == factorySpeakerOrder.count * defaultScenario.count, "expected distinct clips across voices")
     try store.setVoice("dmitri")
+
+    // If voices_hd is present in build environment, verify all 186 HD M4A masters exist
+    let hdRoot = repoRoot.appendingPathComponent("voices_hd")
+    if FileManager.default.fileExists(atPath: hdRoot.path) {
+        for v in factorySpeakerOrder {
+            for s in defaultScenario {
+                expect(store.hdFactoryURL(voice: v, id: s.id) != nil, "missing HD voice master voices_hd/\(v)/\(s.id).m4a")
+            }
+        }
+        print("✓ verified all \(factorySpeakerOrder.count * defaultScenario.count) wideband 22.05 kHz HD voice masters")
+    }
 
     // Excel import + dedup + stop-list + formula literal check
     store.book.excluded["79000000999"] = true
@@ -171,23 +329,24 @@ func testBookXLSXBranchesAndVoices() throws {
     // Export 4-sheet workbook & verify
     store.book.people[0].status = "Нужен звонок"
     try store.manageLead(phone: store.book.people[0].phone, memo: "=1+1", handled: true)
-    store.book.journal.append(Entry(person: store.book.people[0], duration: 20, voice: "Наташа", path: ["Приветствие", "Вопрос о цене", "Звонок специалиста"]))
+    store.book.journal.append(Entry(person: store.book.people[0], duration: 20, voice: "Наташа", path: ["Приветствие (Бизнес)", "Возражение: дорого (1)", "Звонок специалиста"]))
     let reportData = store.workbook(template: false)
     let parsedSheets = try XLSXCodec.readAllSheets(data: reportData)
     expect(parsedSheets.count == 4, "expected 4 sheets in report, got \(parsedSheets.count)")
     expect(parsedSheets["Заинтересованные"]?[1][5] == "Обработана", "lead status mismatch")
-    expect(parsedSheets["История"]?[1][9].contains("Вопрос о цене") == true, "journal path missing")
+    expect(parsedSheets["История"]?[1][9].contains("Возражение: дорого") == true, "journal path missing")
 
     // Block & verify lead excluded from leadFile
     try store.blockPerson(phone: store.book.people[0].phone)
     let leadsOnly = try XLSXCodec.readAllSheets(data: store.leadFile())
     expect((leadsOnly["Заинтересованные"]?.count ?? 0) == 1, "blocked phone leaked into leads")
 
-    // Clear & verify excluded kept
+    // Clear & verify excluded and learned calls kept
     try store.clearPeopleAndJournal()
     let reloaded = try BookStore(dataDir: dataDir, bundleDir: repoRoot)
     expect(reloaded.book.people.isEmpty && reloaded.book.excluded["79000000000"] == true, "lost exclusion after reload")
-    print("✓ testBookXLSXBranchesAndVoices passed")
+    expect(reloaded.book.learnedCalls.count == 1, "lost learned calls after reload")
+    print("✓ testBookXLSXBranchesLearningAndVoices passed")
 }
 
 func testLocalSIP() throws {
@@ -322,7 +481,7 @@ struct NevaTestRunner {
         do {
             testDecisionsAndRegions()
             testPhoneAndSIPConfig()
-            try testBookXLSXBranchesAndVoices()
+            try testBookXLSXBranchesLearningAndVoices()
             try testLocalSIP()
             print("ALL SWIFT TESTS PASSED")
         } catch {
