@@ -892,6 +892,8 @@ public final class SIPConnection {
         cancel: CancelToken,
         decoderFactory: @escaping ([String: String]) throws -> SpeechRecognizerPair,
         semanticMatch: ((String, [String: String]) -> String)? = nil,
+        liveResponder: ((Flow, String, [ChatTurn]) -> (SalesLLMDecision, Data)?)? = nil,
+        openingText: String = "",
         event: @escaping (String, String) -> Void
     ) -> CallOutcome {
         let rtpSock: UDPSocket
@@ -933,7 +935,7 @@ public final class SIPConnection {
                 ("Call-ID", callID),
                 ("CSeq", "\(seq) INVITE"),
                 ("Contact", contactHeaderValue),
-                ("User-Agent", "NevaVoice/2.1"),
+                ("User-Agent", "NevaVoice/6.0"),
                 ("Content-Type", "application/sdp"),
             ]
             if let an = authName, let av = authVal {
@@ -1101,9 +1103,11 @@ public final class SIPConnection {
             rules: rules,
             cancel: cancel,
             remoteBye: remoteBye,
-            maxDuration: 150.0,
+            maxDuration: 180.0,
             decoderFactory: decoderFactory,
             semanticMatch: semanticMatch,
+            liveResponder: liveResponder,
+            openingText: openingText,
             event: event
         )
         mediaDone.cancel()
@@ -1204,6 +1208,8 @@ public final class RTPSession {
         maxDuration: TimeInterval,
         decoderFactory: @escaping ([String: String]) throws -> SpeechRecognizerPair,
         semanticMatch: ((String, [String: String]) -> String)?,
+        liveResponder: ((Flow, String, [ChatTurn]) -> (SalesLLMDecision, Data)?)? = nil,
+        openingText: String = "",
         event: @escaping (String, String) -> Void
     ) -> CallOutcome {
         let stopReader = CancelToken()
@@ -1274,6 +1280,16 @@ public final class RTPSession {
 
         var (f, st) = rules.next(flow: initialFlow, input: "", semanticMatch: semanticMatch)
         var out = CallOutcome()
+        var history: [ChatTurn] = []
+        var pendingLiveAudio: Data? = nil
+        var pendingLiveTitle: String? = nil
+        var pendingLiveEnd: String = ""
+
+        if !openingText.isEmpty {
+            history.append(ChatTurn(role: "assistant", text: openingText))
+        } else if !st.text.isEmpty {
+            history.append(ChatTurn(role: "assistant", text: st.text))
+        }
 
         func finalizeOutcome() -> CallOutcome {
             if f.agreed && out.status != "Не звонить" && out.status != "Отказ" {
@@ -1293,31 +1309,42 @@ public final class RTPSession {
 
         while true {
             out.object = f.object
-            if st.id == "hello" && clips.count == 1 {
-                st.end = "Приветствие передано"
+            var activeEnd = pendingLiveAudio != nil ? pendingLiveEnd : st.end
+            if st.id == "hello" && clips.count == 1 && pendingLiveAudio == nil {
+                activeEnd = "Приветствие передано"
             }
-            if !st.end.isEmpty {
-                out.status = st.end
+            if !activeEnd.isEmpty {
+                out.status = activeEnd
                 if f.later && st.id == "lead" {
                     out.detail = "Перезвонить позже"
                 }
             }
 
-            guard var data = clips[st.id], !data.isEmpty else {
-                return CallOutcome(status: "Ошибка", detail: "Нет записи «\(st.title)».")
+            var data: Data
+            if let livePCM = pendingLiveAudio {
+                data = livePCM
+                event("Говорит бот", pendingLiveTitle ?? "Живой ИИ (494M)")
+                pendingLiveAudio = nil
+                pendingLiveTitle = nil
+                pendingLiveEnd = ""
+            } else {
+                guard var clipData = clips[st.id], !clipData.isEmpty else {
+                    return CallOutcome(status: "Ошибка", detail: "Нет записи «\(st.title)».")
+                }
+                if !f.part.isEmpty, let partClip = clips[f.part], let partStep = findStep(f.part) {
+                    event("Говорит бот", partStep.title)
+                    var joined = Data()
+                    joined.append(partClip)
+                    joined.append(Data(count: 1920))
+                    joined.append(clipData)
+                    clipData = joined
+                }
+                event("Говорит бот", st.title)
+                data = clipData
             }
-            if !f.part.isEmpty, let partClip = clips[f.part], let partStep = findStep(f.part) {
-                event("Говорит бот", partStep.title)
-                var joined = Data()
-                joined.append(partClip)
-                joined.append(Data(count: 1920))
-                joined.append(data)
-                data = joined
-            }
-            event("Говорит бот", st.title)
 
-            let leading = st.id == "hello" ? 320 * 7 : 0
-            let trailing = !st.end.isEmpty ? 320 * 10 : 0
+            let leading = (st.id == "hello" && history.count <= 1) ? 320 * 7 : 0
+            let trailing = !activeEnd.isEmpty ? 320 * 10 : 0
             let alignedLen = ((data.count + 319) / 320) * 320
             var aligned = Data(count: leading + alignedLen + trailing)
             aligned.replaceSubrange(leading..<(leading + data.count), with: data)
@@ -1339,7 +1366,7 @@ public final class RTPSession {
                 offset += 160
             }
 
-            if !st.end.isEmpty {
+            if !activeEnd.isEmpty {
                 return finalizeOutcome()
             }
 
@@ -1363,7 +1390,48 @@ public final class RTPSession {
             if heard.contains("автоответчик") || heard.contains("после сигнала") || heard.contains("голосовой помощник") || heard.contains("абонент недоступен") {
                 return CallOutcome(status: "Возможен автоответчик")
             }
+
+            // Try live 494M LLM + Piper Neural TTS while keeping RTP NAT alive with quiet packets!
+            if let responder = liveResponder, !heard.isEmpty {
+                let thinkDone = CancelToken()
+                var liveOut: (SalesLLMDecision, Data)?
+                let workSem = DispatchSemaphore(value: 0)
+                let capturedFlow = f
+                let capturedHistory = history
+                DispatchQueue.global(qos: .userInitiated).async {
+                    liveOut = responder(capturedFlow, heard, capturedHistory)
+                    thinkDone.cancel()
+                    workSem.signal()
+                }
+                while !thinkDone.isCancelled && !isStopped() {
+                    _ = sendPacket(payload: quiet, marker: false)
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                workSem.wait()
+                if isStopped() { return finalizeOutcome() }
+
+                if let (decision, livePCM) = liveOut, !livePCM.isEmpty {
+                    f = decision.updatedFlow
+                    history.append(ChatTurn(role: "user", text: heard))
+                    history.append(ChatTurn(role: "assistant", text: decision.reply))
+                    if history.count > 14 { history = Array(history.suffix(14)) }
+                    pendingLiveAudio = livePCM
+                    pendingLiveTitle = "\(decision.stepTitle): \(short(decision.reply, 90))"
+                    pendingLiveEnd = decision.endStatus
+                    if decision.endStatus == "Не звонить" {
+                        st = findStep("block") ?? st
+                        pendingLiveTitle = findStep("block")?.title ?? "Больше не звонить"
+                    }
+                    continue
+                }
+            }
+
             (f, st) = rules.next(flow: f, input: heard, semanticMatch: semanticMatch)
+            if !heard.isEmpty {
+                history.append(ChatTurn(role: "user", text: heard))
+                history.append(ChatTurn(role: "assistant", text: st.text))
+                if history.count > 14 { history = Array(history.suffix(14)) }
+            }
         }
     }
 

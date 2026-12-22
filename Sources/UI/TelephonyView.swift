@@ -3,6 +3,7 @@ import SwiftUI
 struct TelephonyView: View {
     @ObservedObject var vm: NevaViewModel
     @State private var showTestCallSheet = false
+    @State private var showClearSIPAlert = false
 
     @State private var delaySec: Double = 0.35
     @State private var nextDelay: Int = 10
@@ -17,16 +18,25 @@ struct TelephonyView: View {
                     TextField("Логин или логин@домен", text: $vm.sipLogin)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .onChange(of: vm.sipLogin) { _ in vm.sipVerified = false }
+                        .onChange(of: vm.sipLogin) { _ in
+                            vm.sipVerified = false
+                            vm.persistSIPCredentials()
+                        }
 
                     TextField("Домен SIP (из кабинета Mango)", text: $vm.sipServer)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .onChange(of: vm.sipServer) { _ in vm.sipVerified = false }
+                        .onChange(of: vm.sipServer) { _ in
+                            vm.sipVerified = false
+                            vm.persistSIPCredentials()
+                        }
 
                     SecureField("Пароль SIP", text: $vm.sipPassword)
-                        .onChange(of: vm.sipPassword) { _ in vm.sipVerified = false }
+                        .onChange(of: vm.sipPassword) { _ in
+                            vm.sipVerified = false
+                            vm.persistSIPCredentials()
+                        }
 
                     HStack {
                         Text("Порт UDP")
@@ -35,7 +45,10 @@ struct TelephonyView: View {
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 80)
-                            .onChange(of: vm.sipPort) { _ in vm.sipVerified = false }
+                            .onChange(of: vm.sipPort) { _ in
+                                vm.sipVerified = false
+                                vm.persistSIPCredentials()
+                            }
                     }
 
                     Picker("Формат набора", selection: $vm.sipPrefix) {
@@ -43,8 +56,23 @@ struct TelephonyView: View {
                         Text("+7…").tag("+7")
                         Text("8…").tag("8")
                     }
+                    .onChange(of: vm.sipPrefix) { _ in vm.persistSIPCredentials() }
 
                     Stepper("Ожидание: \(vm.sipTimeout) с", value: $vm.sipTimeout, in: 10...60, step: 5)
+                        .onChange(of: vm.sipTimeout) { _ in vm.persistSIPCredentials() }
+
+                    HStack {
+                        Button {
+                            vm.persistSIPCredentials(showNotification: true)
+                        } label: {
+                            Label("Сохранить SIP", systemImage: "lock.shield")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Spacer()
+                        if vm.sipSaved {
+                            StatusBadge("Сохранено в Keychain", color: NevaTheme.accent)
+                        }
+                    }
 
                     Button {
                         vm.checkSIP()
@@ -59,21 +87,30 @@ struct TelephonyView: View {
                         }
                     }
                     .font(.subheadline.weight(.semibold))
+
+                    if vm.sipSaved || !vm.sipLogin.isEmpty {
+                        Button("Очистить учётную запись SIP", role: .destructive) {
+                            showClearSIPAlert = true
+                        }
+                        .font(.footnote)
+                    }
                 } header: {
                     Text("Учётная запись SIP")
                 } footer: {
-                    Text("Регистрация без звонка. Линия останется готовой до 45 секунд. Данные SIP хранятся только в памяти и не записываются на диск.")
+                    Text("Логин, сервер и пароль автоматически сохраняются в защищённом Keychain iPhone и больше не сбрасываются после закрытия приложения.")
                 }
 
                 Section {
                     TextField("+7 (___) ___-__-__", text: $vm.testPhone)
                         .keyboardType(.phonePad)
+                        .onChange(of: vm.testPhone) { _ in vm.persistSIPCredentials() }
 
                     Button {
                         let cleaned = vm.testPhone.trimmingCharacters(in: .whitespacesAndNewlines)
                         if cleaned.isEmpty {
                             vm.showToast("Введите свой номер телефона.")
                         } else {
+                            vm.persistSIPCredentials()
                             showTestCallSheet = true
                         }
                     } label: {
@@ -83,10 +120,15 @@ struct TelephonyView: View {
                 } header: {
                     Text("Тест на свой номер")
                 } footer: {
-                    Text("Проверьте качество звука и отработку возражений на своём телефоне. Во время разговора держите приложение открытым.")
+                    Text("Проверьте живой 494M ИИ, голос и отработку возражений на своём телефоне. Во время разговора держите приложение открытым.")
                 }
 
                 Section {
+                    Toggle("Живой ИИ-менеджер (Vikhr 494M)", isOn: Binding(
+                        get: { vm.book.liveLLMEnabled },
+                        set: { vm.setLiveLLMEnabled($0) }
+                    ))
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Пауза после речи")
@@ -123,24 +165,19 @@ struct TelephonyView: View {
                 } header: {
                     Text("Настройки разговора")
                 } footer: {
-                    Text("В агрессивном режиме бот удерживает клиента на «нет/не надо/дорого/подумаю» до 4 ступеней. При жёстком «не звоните больше» номер сразу уходит в стоп-лист.")
+                    Text("При включённом «Живом ИИ 494M» бот начинает с вашей стартовой речи, а затем сам анализирует любые вопросы клиента, отвечает по-человечески и озвучивает ответ живым нейро-голосом.")
                 }
 
-                Section("Офлайн-распознавание речи") {
-                    Toggle("Apple Neural Speech (офлайн)", isOn: Binding(
+                Section("Офлайн-нейросети на iPhone (~795M)") {
+                    statusRow("Vikhr-Qwen-2.5 LLM (494M)", status: vm.llmStatus)
+                    statusRow("Sber GigaAM-v3 ASR (240M)", status: vm.gigaAMStatus)
+                    statusRow("Piper VITS живой TTS (30M)", status: vm.neuralTTSStatus)
+                    Toggle("Apple Neural Speech (запасной)", isOn: Binding(
                         get: { vm.book.appleSpeechEnabled },
                         set: { vm.setAppleSpeechEnabled($0) }
                     ))
                     HStack {
-                        Text("Apple On-Device (ru-RU)")
-                        Spacer()
-                        StatusBadge(
-                            vm.appleSpeechAvailable ? "Готов" : "Запасной Vosk",
-                            color: vm.appleSpeechAvailable ? NevaTheme.accent : .secondary
-                        )
-                    }
-                    HStack {
-                        Text("Vosk ASR (400+ терминов)")
+                        Text("Vosk потоковый VAD (15M)")
                         Spacer()
                         StatusBadge(
                             vm.modelStatus == "Готово" ? "Готов" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Ошибка"),
@@ -150,9 +187,6 @@ struct TelephonyView: View {
                     if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
                         Button("Повторить загрузку модели") { vm.startVoskLoad() }
                     }
-                    Text("Работает 100% локально на iPhone без API-ключей и подписок. Понимает КТС, ОС, ОПС, ГБР, СКУД и КП.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("Телефония")
@@ -162,6 +196,23 @@ struct TelephonyView: View {
             .sheet(isPresented: $showTestCallSheet) {
                 CallConfirmSheet(vm: vm, person: nil, testPhoneOverride: vm.testPhone)
             }
+            .alert("Очистить учётную запись SIP?", isPresented: $showClearSIPAlert) {
+                Button("Отмена", role: .cancel) {}
+                Button("Очистить", role: .destructive) { vm.clearSIPCredentials() }
+            } message: {
+                Text("Логин, домен и пароль SIP будут удалены из Keychain iPhone.")
+            }
+        }
+    }
+
+    private func statusRow(_ title: String, status: Int) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            StatusBadge(
+                status == 2 ? "Готов" : (status == 1 ? "Загрузка…" : "Ожидание"),
+                color: status == 2 ? NevaTheme.accent : (status == 1 ? NevaTheme.gold : .secondary)
+            )
         }
     }
 

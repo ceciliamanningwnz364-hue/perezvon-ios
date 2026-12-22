@@ -81,33 +81,33 @@ struct MoreMenuView: View {
                     }
                 }
 
-                Section("Офлайн-нейросети на iPhone") {
+                Section("Офлайн-нейросети на iPhone (~795M)") {
                     HStack {
-                        Text("Apple Neural Speech (ru-RU)")
+                        Text("Vikhr-Qwen-2.5 LLM (494M)")
                         Spacer()
                         StatusBadge(
-                            vm.appleSpeechAvailable ? "Готов" : "Vosk",
-                            color: vm.appleSpeechAvailable ? NevaTheme.accent : .secondary
+                            vm.llmStatus == 2 ? "Готов" : (vm.llmStatus == 1 ? "Загрузка…" : "Ожидание"),
+                            color: vm.llmStatus == 2 ? NevaTheme.accent : (vm.llmStatus == 1 ? NevaTheme.gold : .secondary)
                         )
                     }
                     HStack {
-                        Text("Vosk ASR (400+ терминов)")
+                        Text("Sber GigaAM-v3 ASR (240M)")
                         Spacer()
                         StatusBadge(
-                            vm.modelStatus == "Готово" ? "Готов" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Ошибка"),
-                            color: vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger)
+                            vm.gigaAMStatus == 2 ? "Готов" : (vm.gigaAMStatus == 1 ? "Загрузка…" : "Vosk"),
+                            color: vm.gigaAMStatus == 2 ? NevaTheme.accent : (vm.gigaAMStatus == 1 ? NevaTheme.gold : .secondary)
                         )
                     }
                     HStack {
-                        Text("RuBERT Tiny2 (смысл + ваши звонки)")
+                        Text("Piper VITS живой TTS (30M)")
                         Spacer()
                         StatusBadge(
-                            vm.brainStatus == 2 ? "Готов" : (vm.brainStatus == -1 ? "Базовый" : "Загрузка…"),
-                            color: vm.brainStatus == 2 ? NevaTheme.accent : (vm.brainStatus == -1 ? .secondary : NevaTheme.gold)
+                            vm.neuralTTSStatus == 2 ? "Готов" : (vm.neuralTTSStatus == 1 ? "Загрузка…" : "Системный"),
+                            color: vm.neuralTTSStatus == 2 ? NevaTheme.accent : (vm.neuralTTSStatus == 1 ? NevaTheme.gold : .secondary)
                         )
                     }
                     HStack {
-                        Text("OpenVoice V2 HD (22 кГц)")
+                        Text("OpenVoice V2 HD (30M клон)")
                         Spacer()
                         StatusBadge(vm.hasClonedVoice ? "Ваш голос активен" : "Готов", color: NevaTheme.accent)
                     }
@@ -119,7 +119,7 @@ struct MoreMenuView: View {
     }
 }
 
-// MARK: - Personal Manager (HD Voice Cloning + Multi-Call Learning Engine)
+// MARK: - Personal Manager (HD Voice Cloning + Real-Time Call & Voice Note Learning Engine)
 
 private enum PersonalPickerPurpose {
     case cloneVoiceFiles
@@ -139,6 +139,7 @@ struct PersonalManagerView: View {
             VStack(spacing: 16) {
                 voiceCloningCard
                 callLearningCard
+                learnedNotesCard
                 learnedPairsCard
                 tariffsCard
             }
@@ -147,7 +148,6 @@ struct PersonalManagerView: View {
         .background(NevaTheme.surface)
         .navigationTitle("Мой менеджер")
         .navigationBarTitleDisplayMode(.inline)
-        // SINGLE unified fileImporter with .item so iOS NEVER breaks or greys out MP3/M4A/WAV/OGG/OPUS/MP4/MOV!
         .fileImporter(
             isPresented: $pickerPresented,
             allowedContentTypes: [.item],
@@ -268,28 +268,23 @@ struct PersonalManagerView: View {
                     .font(.caption)
                     .foregroundColor(.primary)
             }
-            if !vm.hasEnhancedRussianTTS {
-                Text("Совет для максимальной живости новых фраз: Настройки iPhone → Универсальный доступ → Устный контент → Голоса → Русский → загрузите улучшенный голос.")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
         }
         .padding(16)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    // MARK: Multi-Call Learning Card
+    // MARK: Multi-Call & Voice Note Real-Time Learning Card
 
     private var callLearningCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Обучение на ваших звонках")
+                Text("Обучение в моменте (голосовые и звонки)")
                     .font(.headline)
                 Spacer()
-                StatusBadge("\(vm.book.learnedCalls.count) зв.", color: NevaTheme.accent)
+                StatusBadge("\(vm.book.learnedCalls.count + vm.book.learnedNotes.count)", color: NevaTheme.accent)
             }
-            Text("Загрузите 1 или сразу несколько скачанных записей звонков (MP3, M4A, WAV, OGG/OPUS, MP4). ИИ разделит диалог на «Менеджер / Клиент», изучит ваш темп, стиль дожима, отработки возражений и сможет клонировать ваш голос прямо из звонка.")
+            Text("Загрузите голосовые сообщения из Telegram/WhatsApp или записи звонков с клиентами (MP3, M4A, WAV, OGG/OPUS, MP4). GigaAM 240M расшифрует речь, а 494M ИИ мгновенно запомнит вашу манеру, приёмы и ответы прямо в моменте.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
 
@@ -299,7 +294,7 @@ struct PersonalManagerView: View {
             } label: {
                 HStack {
                     if vm.analyzing { ProgressView().tint(.white) }
-                    Label("Загрузить звонки для обучения", systemImage: "waveform.circle")
+                    Label("Загрузить голосовые или звонки", systemImage: "waveform.circle")
                         .font(.subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -404,6 +399,65 @@ struct PersonalManagerView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    // MARK: Learned Voice Notes (Immediate 494M LLM Memory)
+
+    @ViewBuilder
+    private var learnedNotesCard: some View {
+        if !vm.book.learnedNotes.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Голосовые заметки в памяти 494M ИИ")
+                        .font(.headline)
+                    Spacer()
+                    StatusBadge("\(vm.book.learnedNotes.count)", color: NevaTheme.accent)
+                }
+                Text("Эти голосовые сообщения и скрипты сразу подаются в 494M ИИ в моменте — он перенимает ваши формулировки и стиль.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                ForEach(vm.book.learnedNotes.prefix(15)) { note in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(note.fileName)
+                                .font(.caption.bold())
+                                .lineLimit(1)
+                            Spacer()
+                            if note.durationSec > 0 {
+                                Text(formatClock(note.durationSec))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            }
+                            Button(role: .destructive) {
+                                vm.deleteLearnedNote(note)
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        Text(note.text)
+                            .font(.caption)
+                            .foregroundColor(.primary)
+                        if !note.audioFile.isEmpty {
+                            Button("Клонировать мой голос из голосового") {
+                                vm.cloneVoiceFromLearnedNote(note)
+                            }
+                            .font(.caption2.bold())
+                            .buttonStyle(.borderedProminent)
+                            .tint(NevaTheme.accent)
+                            .disabled(vm.cloning)
+                        }
+                    }
+                    .padding(10)
+                    .background(NevaTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .padding(16)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
     // MARK: Learned Objection -> Reply Pairs Card
 
     @ViewBuilder
@@ -416,7 +470,7 @@ struct PersonalManagerView: View {
                     Spacer()
                     StatusBadge("\(vm.book.learnedPairs.count)", color: NevaTheme.accent)
                 }
-                Text("Эти фразы клиентов уже добавлены в словарь Vosk и память RuBERT. Вы можете поставить свой живой ответ из звонка прямо на нужную реплику сценария.")
+                Text("Эти фразы клиентов и ваши ответы сразу используются 494M ИИ в моменте, а также добавлены в словарь. Можно поставить свой живой аудиофрагмент прямо на реплику.")
                     .font(.caption)
                     .foregroundColor(.secondary)
 

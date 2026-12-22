@@ -358,6 +358,31 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+public struct LearnedNote: Codable, Identifiable, Equatable, Sendable {
+    public var id: String = UUID().uuidString
+    public var fileName: String
+    public var date: String
+    public var text: String
+    public var durationSec: Int
+    public var audioFile: String // optional 22050 Hz PCM clip for instant voice cloning
+
+    public init(
+        id: String = UUID().uuidString,
+        fileName: String,
+        date: String = timestampNow(),
+        text: String,
+        durationSec: Int = 0,
+        audioFile: String = ""
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.date = date
+        self.text = text
+        self.durationSec = durationSec
+        self.audioFile = audioFile
+    }
+}
+
 public struct Book: Codable, Equatable, Sendable {
     public var clone: String = ""
     public var cloneBaseVoice: String = "dmitri"
@@ -373,7 +398,9 @@ public struct Book: Codable, Equatable, Sendable {
     public var extra: [String: String] = [:]
     public var learnedCalls: [LearnedCall] = []
     public var learnedPairs: [LearnedPair] = []
+    public var learnedNotes: [LearnedNote] = []
     public var appleSpeechEnabled: Bool = true
+    public var liveLLMEnabled: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case clone = "Clone"
@@ -390,7 +417,9 @@ public struct Book: Codable, Equatable, Sendable {
         case extra = "Extra"
         case learnedCalls = "LearnedCalls"
         case learnedPairs = "LearnedPairs"
+        case learnedNotes = "LearnedNotes"
         case appleSpeechEnabled = "AppleSpeechEnabled"
+        case liveLLMEnabled = "LiveLLMEnabled"
     }
 
     public init() {}
@@ -411,7 +440,9 @@ public struct Book: Codable, Equatable, Sendable {
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
         learnedCalls = try c.decodeIfPresent([LearnedCall].self, forKey: .learnedCalls) ?? []
         learnedPairs = try c.decodeIfPresent([LearnedPair].self, forKey: .learnedPairs) ?? []
+        learnedNotes = try c.decodeIfPresent([LearnedNote].self, forKey: .learnedNotes) ?? []
         appleSpeechEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleSpeechEnabled) ?? true
+        liveLLMEnabled = try c.decodeIfPresent(Bool.self, forKey: .liveLLMEnabled) ?? true
     }
 }
 

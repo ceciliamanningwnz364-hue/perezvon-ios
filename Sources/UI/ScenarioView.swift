@@ -43,10 +43,12 @@ struct ScenarioView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 6) {
+                        let allReady = (vm.llmStatus == 2 && vm.gigaAMStatus == 2)
+                        let loading = (vm.llmStatus == 1 || vm.gigaAMStatus == 1 || vm.modelStatus == "Загрузка")
                         Circle()
-                            .fill(vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger))
+                            .fill(allReady ? NevaTheme.accent : (loading ? NevaTheme.gold : (vm.asrReadyForUse ? NevaTheme.accent : NevaTheme.danger)))
                             .frame(width: 8, height: 8)
-                        Text(vm.modelStatus == "Готово" ? (vm.appleSpeechAvailable ? "Apple + Vosk" : "Vosk готов") : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Нет модели"))
+                        Text(allReady ? "494M + GigaAM" : (loading ? "Загрузка ИИ…" : (vm.asrReadyForUse ? "Готов" : "Нет модели")))
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                     }
@@ -57,10 +59,10 @@ struct ScenarioView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "antenna.radiowaves.left.and.right")
-                            Text(vm.sipVerified ? "SIP ✓" : "SIP")
+                            Text(vm.sipVerified ? "SIP ✓" : (vm.sipSaved ? "SIP ●" : "SIP"))
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundColor(vm.sipVerified ? NevaTheme.accent : NevaTheme.primary)
+                        .foregroundColor(vm.sipVerified || vm.sipSaved ? NevaTheme.accent : NevaTheme.primary)
                     }
                 }
             }
@@ -94,7 +96,7 @@ struct ScenarioView: View {
 
     @ViewBuilder
     private var statusBar: some View {
-        if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
+        if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" && vm.gigaAMStatus != 2 {
             HStack {
                 Text(vm.modelStatus)
                     .font(.footnote)
@@ -130,6 +132,15 @@ struct ScenarioView: View {
                 Text("Агрессивный").tag(2)
             }
             .pickerStyle(.segmented)
+
+            Toggle(isOn: Binding(
+                get: { vm.book.liveLLMEnabled },
+                set: { vm.setLiveLLMEnabled($0) }
+            )) {
+                Text("Живой ИИ 494M (сам понимает любые вопросы)")
+                    .font(.caption.weight(.medium))
+            }
+            .tint(NevaTheme.accent)
         }
         .padding(12)
         .background(Color.white)
@@ -167,10 +178,11 @@ struct ScenarioView: View {
     }
 
     private var dashboardGrid: some View {
+        let learnedTotal = vm.book.learnedPairs.count + vm.book.learnedNotes.count
         let items: [(String, String, Int)] = [
             ("Заявки", "\(vm.book.people.count)", 1),
             ("Звонки", "\(vm.book.journal.count)", 4),
-            ("Обучено пар", "\(vm.book.learnedPairs.count)", 4),
+            ("Память ИИ", "\(learnedTotal)", 4),
             ("Голос", speakerNames[vm.currentSpeaker] ?? vm.currentSpeaker, 4),
         ]
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {

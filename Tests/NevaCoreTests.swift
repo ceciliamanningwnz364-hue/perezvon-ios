@@ -475,6 +475,116 @@ func testLocalSIP() throws {
     print("✓ testLocalSIP passed (busy, forbidden, cancel, early+RTP)")
 }
 
+func testSIPPersistenceAndSalesBrain60() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("neva-60-\(UUID().uuidString)", isDirectory: true)
+    let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+    let repoRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    defer {
+        SIPCredentialStore.clear(dataDir: dataDir)
+        try? FileManager.default.removeItem(at: tmp)
+    }
+
+    // 1. SIP credentials persist cleanly across restarts (never reset!)
+    let savedAcct = SavedSIPAccount(
+        login: "manager_neva",
+        server: "vpbx12345.mangosip.ru",
+        password: "StrongPassword123!",
+        port: "5060",
+        prefix: "7",
+        timeout: 35,
+        testPhone: "+79001234567"
+    )
+    SIPCredentialStore.save(savedAcct, dataDir: dataDir)
+    let loadedAcct = SIPCredentialStore.load(dataDir: dataDir)
+    expect(loadedAcct == savedAcct, "SIP credentials did not persist: \(loadedAcct)")
+
+    // 2. Legacy v4.0 cached "голосовой помощник" / "ИИ ассистент" greetings are auto-purged on load
+    let store1 = try BookStore(dataDir: dataDir, bundleDir: repoRoot)
+    store1.book.texts["hello"] = "Добрый день, я голосовой помощник компании НЕВА"
+    try store1.save()
+    let store2 = try BookStore(dataDir: dataDir, bundleDir: repoRoot)
+    expect(store2.book.texts["hello"] == nil, "legacy v4.0 AI assistant greeting was not purged on load")
+    expect(!store2.script()[0].text.lowercased().contains("помощник"), "default greeting should be natural human speech")
+
+    // 3. LearnedNote (voice message) + LearnedPair immediate RAG retrieval
+    let note = LearnedNote(
+        fileName: "voice_tip.ogg",
+        text: "Если клиент говорит что в магазине есть камеры, отвечай: камеры только снимают кражу, а тревожная кнопка КТС вызывает вооружённый экипаж за пять минут.",
+        durationSec: 18
+    )
+    try store2.addLearnedNote(note)
+    let pair = LearnedPair(
+        clientPhrase: "А у вас кошки на датчики не срабатывают?",
+        managerReply: "Ставим спецдатчики с иммунитетом до 25 килограммов, на котов и собак вообще не реагируют!",
+        stepID: "pets"
+    )
+    try store2.addLearnedCall(
+        LearnedCall(fileName: "call_live.mp3", durationSec: 60, wordsPerMin: 140, recommendedSpeed: 100, detectedStyle: 2, turns: [], extractedPairsCount: 1),
+        newPairs: [pair]
+    )
+
+    let rag = SalesBrainCore.retrieveRelevantMemory(
+        query: "У меня в магазине уже есть камеры, зачем мне КТС?",
+        pairs: store2.book.learnedPairs,
+        notes: store2.book.learnedNotes
+    )
+    expect(!rag.notes.isEmpty, "RAG failed to retrieve relevant voice note")
+
+    // 4. Anti-robot sanitizer blocks any leaked "я ИИ / ассистент / бот"
+    let sanitizedLeak = SalesBrainCore.sanitizeLLMReply(
+        "Здравствуйте! Я ИИ-ассистент и могу помочь вам.",
+        fallback: "Нет, живой человек, Дмитрий из компании НЕВА!",
+        managerName: "Дмитрий"
+    )
+    expect(sanitizedLeak == "Нет, живой человек, Дмитрий из компании НЕВА!", "sanitizer leaked AI assistant phrase")
+
+    let sanitizedGood = SalesBrainCore.sanitizeLLMReply(
+        "Менеджер: «Отличный вопрос! Погода рабочая, а вот магазин лучше держать под КТС. В каком вы городе?»",
+        fallback: "fallback",
+        managerName: "Дмитрий"
+    )
+    expect(sanitizedGood.contains("Отличный вопрос!") && !sanitizedGood.hasPrefix("Менеджер:"), "sanitizer failed to clean good reply: \(sanitizedGood)")
+
+    // 5. 494M LLM handles unexpected/"stupid" questions WITHOUT hanging up (never returns finish!)
+    let liveDecision = SalesBrainCore.decideNextTurn(
+        rules: Rules(style: 2),
+        flow: Flow(last: "hello", repeated: true),
+        clientInput: "А ты не робот случайно? Сколько будет два плюс два?",
+        history: [ChatTurn(role: "assistant", text: "Добрый день! Меня зовут Дмитрий.")],
+        speakerID: "dmitri",
+        customIntro: "Добрый день! Меня зовут Дмитрий.",
+        learnedPairs: store2.book.learnedPairs,
+        learnedNotes: store2.book.learnedNotes,
+        useLLM: true,
+        llmGenerator: { prompt, _, _ in
+            expect(prompt.contains("НИКОГДА не говори, что ты ИИ"), "system prompt missing anti-robot rule")
+            expect(prompt.contains("тревожная кнопка КТС"), "RAG note missing from prompt")
+            return "Четыре, конечно! Живой я, Дмитрий из компании НЕВА. Подскажите, у вас магазин или офис нужно прикрыть?"
+        }
+    )
+    expect(liveDecision.usedLLM && liveDecision.endStatus.isEmpty, "LLM turn should stay alive on weird question: \(liveDecision)")
+
+    // 6. Hard opt-out STILL blocks immediately BEFORE calling LLM
+    var llmCalledOnBlock = false
+    let blockDecision = SalesBrainCore.decideNextTurn(
+        rules: Rules(style: 2),
+        flow: Flow(last: "hello"),
+        clientInput: "Больше не звоните мне никогда, удалите номер!",
+        history: [],
+        speakerID: "dmitri",
+        customIntro: "Добрый день!",
+        learnedPairs: [],
+        learnedNotes: [],
+        useLLM: true,
+        llmGenerator: { _, _, _ in
+            llmCalledOnBlock = true
+            return "Не должно вызываться"
+        }
+    )
+    expect(!llmCalledOnBlock && blockDecision.endStatus == "Не звонить", "opt-out must bypass LLM and block immediately")
+    print("✓ testSIPPersistenceAndSalesBrain60 passed (Keychain SIP, v4 purge, live RAG, anti-robot, 494M LLM flow)")
+}
+
 @main
 struct NevaTestRunner {
     static func main() {
@@ -482,6 +592,7 @@ struct NevaTestRunner {
             testDecisionsAndRegions()
             testPhoneAndSIPConfig()
             try testBookXLSXBranchesLearningAndVoices()
+            try testSIPPersistenceAndSalesBrain60()
             try testLocalSIP()
             print("ALL SWIFT TESTS PASSED")
         } catch {

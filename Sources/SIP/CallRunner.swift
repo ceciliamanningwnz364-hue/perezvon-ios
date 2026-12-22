@@ -1,21 +1,23 @@
 import Foundation
 
-private final class HybridVoskApplePair: SpeechRecognizerPair {
+private final class HybridGigaAMVoskPair: SpeechRecognizerPair {
     private let exact: VoskDecoder
     private let free: VoskDecoder
     private let useAppleSpeech: Bool
     private var capturedPCM8k = Data()
     private var voskFreeAccum = ""
+    private let preferHighAccuracy: Bool
 
     init(extras: [String: String], bundleDir: URL, useAppleSpeech: Bool) throws {
         self.exact = try VoskEngine.shared.newGrammarDecoder(extras: extras, bundleDir: bundleDir)
         self.free = try VoskEngine.shared.newOpenDecoder(bundleDir: bundleDir)
-        self.useAppleSpeech = useAppleSpeech && AppleSpeechEngine.shared.isOnDeviceAvailable
-        self.capturedPCM8k.reserveCapacity(8000 * 2 * 10)
+        self.useAppleSpeech = useAppleSpeech
+        self.preferHighAccuracy = GigaAMRecognizer.shared.isReady || (useAppleSpeech && AppleSpeechEngine.shared.isOnDeviceAvailable)
+        self.capturedPCM8k.reserveCapacity(8000 * 2 * 14)
     }
 
     func feedExact(_ samples: [Int16]) throws -> String {
-        if useAppleSpeech && capturedPCM8k.count < 8000 * 2 * 14 {
+        if capturedPCM8k.count < 8000 * 2 * 16 {
             samples.withUnsafeBufferPointer { buf in
                 if let p = buf.baseAddress {
                     capturedPCM8k.append(UnsafeBufferPointer(start: p, count: buf.count))
@@ -27,7 +29,7 @@ private final class HybridVoskApplePair: SpeechRecognizerPair {
 
     func feedFree(_ samples: [Int16]) throws -> String {
         let partial = try free.feed(samples)
-        if useAppleSpeech {
+        if preferHighAccuracy {
             if !partial.isEmpty { voskFreeAccum += " " + partial }
             return ""
         }
@@ -41,12 +43,20 @@ private final class HybridVoskApplePair: SpeechRecognizerPair {
     func finishFree() -> String {
         let voskTail = free.finish()
         let voskFull = (voskFreeAccum + " " + voskTail).trimmingCharacters(in: .whitespaces)
-        if useAppleSpeech && capturedPCM8k.count >= 1600,
-           let appleText = AppleSpeechEngine.shared.recognizePCM8kOffline(capturedPCM8k, timeoutSeconds: 2.2),
-           !appleText.isEmpty {
-            return appleText
+        if capturedPCM8k.count >= 1600 {
+            // 1. Primary: 240M Sber GigaAM-v3 Punct CTC (best Russian telephony ASR!)
+            if let gigaText = GigaAMRecognizer.shared.recognizePCM(capturedPCM8k, sampleRate: 8000),
+               !gigaText.isEmpty {
+                return gigaText
+            }
+            // 2. Secondary: Apple On-Device Neural Speech
+            if useAppleSpeech,
+               let appleText = AppleSpeechEngine.shared.recognizePCM8kOffline(capturedPCM8k, timeoutSeconds: 2.2),
+               !appleText.isEmpty {
+                return appleText
+            }
         }
-        return useAppleSpeech ? voskFull : voskTail
+        return preferHighAccuracy ? voskFull : voskTail
     }
 }
 
@@ -107,7 +117,7 @@ public final class SIPWarmPool: @unchecked Sendable {
 public enum CallRunner {
     public static func makeVoskDecoderFactory(bundleDir: URL, useAppleSpeech: Bool = true) -> ([String: String]) throws -> SpeechRecognizerPair {
         return { extras in
-            try HybridVoskApplePair(extras: extras, bundleDir: bundleDir, useAppleSpeech: useAppleSpeech)
+            try HybridGigaAMVoskPair(extras: extras, bundleDir: bundleDir, useAppleSpeech: useAppleSpeech)
         }
     }
 }

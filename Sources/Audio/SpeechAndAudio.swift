@@ -483,13 +483,321 @@ public final class AppleSpeechEngine {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Hybrid offline recognition: prefers Apple Neural On-Device Speech (when authorized & enabled),
-    /// seamlessly backed by Vosk if unavailable or empty.
+    /// Hybrid offline recognition:
+    /// 1) 240M Sber GigaAM-v3 Punct CTC (best Russian telephony & call accuracy!)
+    /// 2) Apple On-Device Neural Speech (ru-RU)
+    /// 3) Vosk Small RU (always-available fallback)
     public func recognizeHybridOffline(pcm8k: Data, bundleDir: URL, useAppleSpeech: Bool, extraContext: [String] = []) throws -> String {
+        if let gigaText = GigaAMRecognizer.shared.recognizePCM(pcm8k, sampleRate: 8000), !gigaText.isEmpty {
+            return gigaText
+        }
         if useAppleSpeech, let appleText = recognizePCM8kOffline(pcm8k, extraContext: extraContext), !appleText.isEmpty {
             return appleText
         }
         return try VoskEngine.shared.recognizePCM8k(pcm8k, bundleDir: bundleDir)
+    }
+}
+
+// MARK: - NEVA 6.0 Ultra: 240M Russian ASR (Sber GigaAM-v3 Punct CTC via sherpa-onnx)
+
+public final class GigaAMRecognizer: @unchecked Sendable {
+    public static let shared = GigaAMRecognizer()
+    private let lock = NSLock()
+    private var _status: Int = 0 // 0=idle, 1=loading, 2=ready, -1=unavailable
+
+    private init() {}
+
+    public var status: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _status
+    }
+
+    public var isReady: Bool {
+        status == 2 && isGigaAMReady() != 0
+    }
+
+    public func start(bundleDir: URL, onStatusChange: @escaping (Int) -> Void) {
+        lock.lock()
+        if _status == 1 || _status == 2 {
+            lock.unlock()
+            return
+        }
+        _status = 1
+        lock.unlock()
+        onStatusChange(1)
+
+        let dir = bundleDir.appendingPathComponent("gigaam", isDirectory: true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let modelFile = dir.appendingPathComponent("model.int8.onnx")
+            guard FileManager.default.fileExists(atPath: modelFile.path) else {
+                self.setStatus(-1, onStatusChange)
+                return
+            }
+            let ok = dir.path.withCString { loadGigaAM($0) }
+            self.setStatus(ok != 0 ? 2 : -1, onStatusChange)
+        }
+    }
+
+    private func setStatus(_ s: Int, _ cb: @escaping (Int) -> Void) {
+        lock.lock()
+        _status = s
+        lock.unlock()
+        cb(s)
+    }
+
+    public func recognizePCM(_ rawPCM: Data, sampleRate: Int = 8000) -> String? {
+        guard isReady, rawPCM.count >= 1600 else { return nil }
+        let sampleCount = rawPCM.count / 2
+        var samples = [Int16](repeating: 0, count: sampleCount)
+        rawPCM.withUnsafeBytes { raw in
+            let ptr = raw.bindMemory(to: Int16.self)
+            for i in 0..<sampleCount {
+                samples[i] = Int16(littleEndian: ptr[i])
+            }
+        }
+        var outBuf = [CChar](repeating: 0, count: 4096)
+        let written: Int32 = samples.withUnsafeBufferPointer { sBuf in
+            outBuf.withUnsafeMutableBufferPointer { oBuf in
+                guard let sp = sBuf.baseAddress, let op = oBuf.baseAddress else { return 0 }
+                return recognizeGigaAM(sp, Int32(sampleCount), Int32(sampleRate), op, Int32(oBuf.count))
+            }
+        }
+        guard written > 0 else { return nil }
+        let text = String(cString: outBuf).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+}
+
+// MARK: - NEVA 6.0 Ultra: 494M Russian Sales LLM (Vikhr-Qwen-2.5-0.5B-instruct via llama.cpp)
+
+public final class LocalSalesLLM: @unchecked Sendable {
+    public static let shared = LocalSalesLLM()
+    private let lock = NSLock()
+    private var _status: Int = 0 // 0=idle, 1=loading, 2=ready, -1=unavailable
+
+    private init() {}
+
+    public var status: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _status
+    }
+
+    public var isReady: Bool {
+        status == 2 && isSalesLLMReady() != 0
+    }
+
+    public func start(bundleDir: URL, onStatusChange: @escaping (Int) -> Void) {
+        lock.lock()
+        if _status == 1 || _status == 2 {
+            lock.unlock()
+            return
+        }
+        _status = 1
+        lock.unlock()
+        onStatusChange(1)
+
+        let modelURL = bundleDir.appendingPathComponent("llm/vikhr-0.5b-q4_k_m.gguf")
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard FileManager.default.fileExists(atPath: modelURL.path) else {
+                self.setStatus(-1, onStatusChange)
+                return
+            }
+            let ok = modelURL.path.withCString { loadSalesLLM($0) }
+            self.setStatus(ok != 0 ? 2 : -1, onStatusChange)
+        }
+    }
+
+    private func setStatus(_ s: Int, _ cb: @escaping (Int) -> Void) {
+        lock.lock()
+        _status = s
+        lock.unlock()
+        cb(s)
+    }
+
+    public func generate(prompt: String, maxTokens: Int = 96, temperature: Float = 0.50) -> String? {
+        guard isReady else { return nil }
+        var outBuf = [CChar](repeating: 0, count: 4096)
+        let written: Int32 = prompt.withCString { pPtr in
+            outBuf.withUnsafeMutableBufferPointer { oBuf in
+                guard let op = oBuf.baseAddress else { return 0 }
+                return generateSalesReply(pPtr, Int32(maxTokens), temperature, op, Int32(oBuf.count))
+            }
+        }
+        guard written > 0 else { return nil }
+        let text = String(cString: outBuf).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+}
+
+// MARK: - NEVA 6.0 Ultra: Live On-Device Neural Russian TTS (Piper VITS INT8 via sherpa-onnx)
+
+public final class NeuralRussianTTS: @unchecked Sendable {
+    public static let shared = NeuralRussianTTS()
+    private let lock = NSLock()
+    private var _bundleDir: URL?
+    private var _status: Int = 0 // 0=idle, 1=loading, 2=ready, -1=unavailable
+
+    private init() {}
+
+    public var status: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _status
+    }
+
+    public var isReady: Bool {
+        status == 2 && isNeuralTTSReady() != 0
+    }
+
+    public func configure(bundleDir: URL, initialVoice: String = "dmitri", onStatusChange: @escaping (Int) -> Void = { _ in }) {
+        lock.lock()
+        _bundleDir = bundleDir
+        if _status == 1 || _status == 2 {
+            lock.unlock()
+            return
+        }
+        _status = 1
+        lock.unlock()
+        onStatusChange(1)
+
+        let ttsDir = bundleDir.appendingPathComponent("tts", isDirectory: true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let espeak = ttsDir.appendingPathComponent("espeak-ng-data", isDirectory: true)
+            guard FileManager.default.fileExists(atPath: espeak.path) else {
+                self.setStatus(-1, onStatusChange)
+                return
+            }
+            let ok = ttsDir.path.withCString { dirPtr in
+                initialVoice.withCString { vPtr in
+                    loadNeuralTTS(dirPtr, vPtr)
+                }
+            }
+            self.setStatus(ok != 0 ? 2 : -1, onStatusChange)
+        }
+    }
+
+    private func setStatus(_ s: Int, _ cb: @escaping (Int) -> Void) {
+        lock.lock()
+        _status = s
+        lock.unlock()
+        cb(s)
+    }
+
+    public static func prepareRussianSpokenText(_ text: String) -> String {
+        var t = text
+            .replacingOccurrences(of: "«НЕВА»", with: "Нева")
+            .replacingOccurrences(of: "«", with: "")
+            .replacingOccurrences(of: "»", with: "")
+            .replacingOccurrences(of: " — ", with: ", ")
+            .replacingOccurrences(of: "КТС", with: "ка-тэ-эс")
+            .replacingOccurrences(of: "ОПС", with: "о-пэ-эс")
+            .replacingOccurrences(of: "ГБР", with: "гэ-бэ-эр")
+            .replacingOccurrences(of: "СКУД", with: "скуд")
+            .replacingOccurrences(of: "ЧОПом", with: "чопом")
+            .replacingOccurrences(of: "ЧОПа", with: "чопа")
+            .replacingOccurrences(of: "ЧОП", with: "чоп")
+            .replacingOccurrences(of: "МЧС", with: "эм-чэ-эс")
+            .replacingOccurrences(of: "ЮФО", with: "ю-эф-о")
+            .replacingOccurrences(of: "WhatsApp", with: "ватсап")
+            .replacingOccurrences(of: "Telegram", with: "телеграм")
+            .replacingOccurrences(of: "₽", with: " рублей")
+            .replacingOccurrences(of: "руб/мес", with: "рублей в месяц")
+            .replacingOccurrences(of: "руб./мес.", with: "рублей в месяц")
+            .replacingOccurrences(of: "руб.", with: "рублей")
+        // Standalone abbreviations ОС and КП
+        t = t.replacingOccurrences(of: #"\bОС\b"#, with: "о-эс", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\bКП\b"#, with: "ка-пэ", options: .regularExpression)
+        return t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func speedForEmotion(_ emotion: EmotionStyle) -> Float {
+        switch emotion {
+        case .friendly:   return 1.02
+        case .empathetic: return 0.95
+        case .confident:  return 1.03
+        case .energetic:  return 1.07
+        case .persuasive: return 1.04
+        case .calm:       return 0.96
+        }
+    }
+
+    /// Synthesizes lively, natural 22.05 kHz Russian neural speech directly on iPhone using Piper VITS INT8.
+    public func synthesize22k(variant: String, text: String, emotion: EmotionStyle, bundleDir: URL? = nil) -> Data? {
+        lock.lock()
+        let root = bundleDir ?? _bundleDir
+        lock.unlock()
+        guard let root else { return nil }
+
+        let ttsDir = root.appendingPathComponent("tts", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: ttsDir.path) else { return nil }
+
+        let baseVoice = (variant == "denis" || variant == "natasha" || variant == "dmitri") ? variant : "dmitri"
+        let loaded = ttsDir.path.withCString { dirPtr in
+            baseVoice.withCString { vPtr in
+                loadNeuralTTS(dirPtr, vPtr)
+            }
+        }
+        guard loaded != 0 else { return nil }
+
+        let spoken = Self.prepareRussianSpokenText(text)
+        guard !spoken.isEmpty else { return nil }
+
+        let cap = 22050 * 32
+        var samples = [Int16](repeating: 0, count: cap)
+        var sampleRate: Int32 = 22050
+        let speed = Self.speedForEmotion(emotion)
+
+        let produced: Int32 = spoken.withCString { tPtr in
+            samples.withUnsafeMutableBufferPointer { sBuf in
+                guard let sp = sBuf.baseAddress else { return 0 }
+                return synthesizeNeuralTTS(tPtr, speed, sp, Int32(cap), &sampleRate)
+            }
+        }
+        guard produced >= 2200 else { return nil }
+
+        var out = Data(count: Int(produced) * 2)
+        out.withUnsafeMutableBytes { raw in
+            let dst = raw.bindMemory(to: Int16.self)
+            for i in 0..<Int(produced) {
+                dst[i] = samples[i].littleEndian
+            }
+        }
+        return out
+    }
+
+    /// Full live voice synthesis for LLM responses:
+    /// Generates 22.05 kHz Piper Neural speech -> optionally applies OpenVoice V2 HD voice clone -> returns 8 kHz telephony PCM!
+    public func synthesizeLiveReply8k(
+        text: String,
+        emotion: EmotionStyle,
+        store: BookStore,
+        speedPercent: Int = 100
+    ) -> Data? {
+        let activeVoice = store.speaker()
+        let baseVoice = (activeVoice == "clone") ? store.book.cloneBaseVoice : activeVoice
+
+        let raw22k: Data
+        if let neural = synthesize22k(variant: baseVoice, text: text, emotion: emotion, bundleDir: store.bundleDir) {
+            raw22k = neural
+        } else if let sys = try? SystemTTS.synthesizeAppleOnly(variant: baseVoice, text: text, emotion: emotion) {
+            raw22k = sys
+        } else {
+            return nil
+        }
+
+        let final22k: Data
+        if activeVoice == "clone",
+           store.cloneTargetEmbeddingURL() != nil,
+           let cloned = try? VoiceCloner.convertSingleClip(raw22k, sampleRate: 22050, store: store) {
+            final22k = cloned
+        } else {
+            final22k = raw22k
+        }
+
+        guard let pcm8k = try? telephonePCM(final22k) else { return nil }
+        return tempoPCM(pcm8k, percent: speedPercent)
     }
 }
 
@@ -902,18 +1210,18 @@ public enum SystemTTS {
         }
     }
 
-    /// Synthesizes text sentence-by-sentence with dynamic emotional pitch, rate, and human breath pauses at 22.05 kHz.
+    /// Synthesizes lively Russian speech at 22.05 kHz:
+    /// Uses on-device Piper VITS Neural TTS first (warm, natural human Russian voice!),
+    /// falling back to Apple Enhanced AVSpeechSynthesizer only if neural TTS is unavailable.
     public static func synthesize(variant: String, text: String, emotion: EmotionStyle = .confident) throws -> Data {
-        let normalized = text
-            .replacingOccurrences(of: " ИИ ", with: " искусственный интеллект ")
-            .replacingOccurrences(of: "КТС", with: "ка-тэ-эс")
-            .replacingOccurrences(of: "ОПС", with: "о-пэ-эс")
-            .replacingOccurrences(of: "ГБР", with: "гэ-бэ-эр")
-            .replacingOccurrences(of: "СКУД", with: "скуд")
-            .replacingOccurrences(of: "ЧОП", with: "чоп")
-            .replacingOccurrences(of: " ОС", with: " о-эс")
-            .replacingOccurrences(of: " КП", with: " ка-пэ")
+        if let neural = NeuralRussianTTS.shared.synthesize22k(variant: variant, text: text, emotion: emotion) {
+            return neural
+        }
+        return try synthesizeAppleOnly(variant: variant, text: text, emotion: emotion)
+    }
 
+    public static func synthesizeAppleOnly(variant: String, text: String, emotion: EmotionStyle = .confident) throws -> Data {
+        let normalized = NeuralRussianTTS.prepareRussianSpokenText(text)
         let sentences = splitSentences(normalized)
         guard !sentences.isEmpty else {
             throw NevaError("Введите текст реплики.")
@@ -924,7 +1232,6 @@ public enum SystemTTS {
             let (pitch, rate) = prosody(variant: variant, emotion: emotion, sentence: sentence, index: idx)
             let chunk = try synthesizeSingle(sentence: sentence, variant: variant, pitch: pitch, rate: rate)
             fullPCM.append(chunk)
-            // Natural human breath pause between sentences (110–190 ms at 22050 Hz)
             if idx < sentences.count - 1 {
                 let pauseMs: Double = sentence.hasSuffix("?") ? 170 : (emotion == .empathetic ? 185 : 120)
                 let pauseBytes = Int(22050.0 * pauseMs / 1000.0) * 2
@@ -1063,6 +1370,7 @@ public enum SystemTTS {
 public struct CallAnalysisOutput {
     public let call: LearnedCall
     public let pairs: [LearnedPair]
+    public let note: LearnedNote?
     public let summary: String
 }
 
@@ -1094,22 +1402,21 @@ public enum CallLearningAnalyzer {
         let rules = store.rules()
         let bDir = store.bundleDir
 
-        // Segment into speech turns by natural pauses (>= 0.45s silence)
         struct RawTurn {
             let startSec: Double
             let endSec: Double
             let pcm8k: Data
             let pcm22k: Data?
-            let hintRole: String? // "Менеджер" / "Клиент" if stereo separated
+            let hintRole: String?
         }
 
         var rawTurns: [RawTurn] = []
+        var isDualTrack = false
 
         if let stereo = decoded8k.stereoChannels {
-            // Check whether stereo channels actually hold two distinct speakers (common in Mango call exports!)
             let leftSegs = segmentByVAD(pcm8k: stereo.left, minSpeechSec: 0.45, minSilenceSec: 0.45, maxTurnSec: 16.0)
             let rightSegs = segmentByVAD(pcm8k: stereo.right, minSpeechSec: 0.45, minSilenceSec: 0.45, maxTurnSec: 16.0)
-            let isDualTrack = !leftSegs.isEmpty && !rightSegs.isEmpty && abs(leftSegs.count - rightSegs.count) < max(3, (leftSegs.count + rightSegs.count) / 2)
+            isDualTrack = !leftSegs.isEmpty && !rightSegs.isEmpty && abs(leftSegs.count - rightSegs.count) < max(3, (leftSegs.count + rightSegs.count) / 2)
             if isDualTrack {
                 let left22 = decoded22k?.stereoChannels?.left
                 let right22 = decoded22k?.stereoChannels?.right
@@ -1152,7 +1459,7 @@ public enum CallLearningAnalyzer {
             throw NevaError("Не удалось обнаружить речь в записи «\(url.lastPathComponent)».")
         }
 
-        // Transcribe each turn using Hybrid Offline ASR (Apple On-Device + Vosk)
+        // Transcribe every turn with 240M Sber GigaAM-v3 -> Apple Neural Speech -> Vosk
         var turns: [LearnedTurn] = []
         var turnPCMs8k: [Data] = []
         var turnPCMs22k: [Data?] = []
@@ -1160,7 +1467,8 @@ public enum CallLearningAnalyzer {
 
         for (idx, rt) in rawTurns.enumerated() {
             let pct = Int(Double(idx + 1) / Double(rawTurns.count) * 100.0)
-            onProgress("Разбираю диалог · \(pct) % (\(idx + 1)/\(rawTurns.count))")
+            let asrTag = GigaAMRecognizer.shared.isReady ? "GigaAM 240M" : "ASR"
+            onProgress("Распознаю (\(asrTag)) · \(pct) % (\(idx + 1)/\(rawTurns.count))")
             guard rt.pcm8k.count >= 3200 else { continue }
             let txt = (try? AppleSpeechEngine.shared.recognizeHybridOffline(
                 pcm8k: rt.pcm8k,
@@ -1190,10 +1498,8 @@ public enum CallLearningAnalyzer {
             throw NevaError("Не удалось распознать речь в записи «\(url.lastPathComponent)».")
         }
 
-        // Assign "Менеджер" vs "Клиент" roles intelligently
         assignSpeakerRoles(&turns, hints: turnHints)
 
-        // Collect clean Manager speech (22.05 kHz) for 1-tap voice cloning directly from call!
         var managerVoice22k = Data()
         var managerWords = 0
         var managerSec = 0.0
@@ -1209,45 +1515,59 @@ public enum CallLearningAnalyzer {
                     managerVoice22k.append(p22)
                 }
             } else if i + 1 < turns.count && turns[i + 1].role == "Менеджер" {
-                // Found a Client turn followed by Manager reply -> extract LearnedPair!
                 let clientText = t.text
                 let mgrText = turns[i + 1].text
                 guard clientText.count >= 4 && mgrText.count >= 8 else { continue }
                 let (nextFlow, st) = rules.next(flow: Flow(last: "hello"), input: clientText) { txt, ex in
                     SemanticBrain.shared.matchQuestion(txt, extra: ex)
                 }
-                let stepID = !nextFlow.part.isEmpty ? nextFlow.part : st.id
-                if stepID != "retry" && stepID != "finish" && stepID != "hello" {
-                    if ["hold_soft", "hold_value", "price", "price_roi", "other", "think", "later", "decline"].contains(stepID) {
-                        objectionReplies += 1
-                    }
-                    // Save actual spoken manager audio clip for this answer!
-                    let clipName = "pair-\(UUID().uuidString.prefix(8).lowercased()).pcm"
-                    let mgrPCM = turnPCMs8k[i + 1]
-                    var savedClip = ""
-                    if mgrPCM.count >= 4000 && mgrPCM.count <= 32 * 16000 {
-                        if (try? store.saveDataFile(mgrPCM, to: store.learnedDir.appendingPathComponent(clipName))) != nil {
-                            savedClip = clipName
-                        }
-                    }
-                    pairs.append(LearnedPair(
-                        clientPhrase: short(clientText, 160),
-                        managerReply: short(mgrText, 320),
-                        stepID: stepID,
-                        audioClipName: savedClip,
-                        applied: false
-                    ))
+                let rawStepID = !nextFlow.part.isEmpty ? nextFlow.part : st.id
+                // Even if off-script ("retry"/"finish"), still learn it under "ask" so 494M LLM learns EVERY real Q&A!
+                let stepID = (rawStepID == "retry" || rawStepID == "finish" || rawStepID == "hello") ? "ask" : rawStepID
+                if ["hold_soft", "hold_value", "price", "price_roi", "other", "think", "later", "decline"].contains(stepID) {
+                    objectionReplies += 1
                 }
+                let clipName = "pair-\(UUID().uuidString.prefix(8).lowercased()).pcm"
+                let mgrPCM = turnPCMs8k[i + 1]
+                var savedClip = ""
+                if mgrPCM.count >= 4000 && mgrPCM.count <= 32 * 16000 {
+                    if (try? store.saveDataFile(mgrPCM, to: store.learnedDir.appendingPathComponent(clipName))) != nil {
+                        savedClip = clipName
+                    }
+                }
+                pairs.append(LearnedPair(
+                    clientPhrase: short(clientText, 160),
+                    managerReply: short(mgrText, 320),
+                    stepID: stepID,
+                    audioClipName: savedClip,
+                    applied: false
+                ))
             }
         }
 
-        // Save extracted manager voice file if >= 4 seconds
+        // If this looks like a single-speaker voice message (or short voice note), also capture full 22k audio & LearnedNote for real-time LLM style memory!
+        let isVoiceNote = !isDualTrack && (turns.count <= 3 || pairs.isEmpty)
+        if managerVoice22k.count < 22050 * 2 * 4, let full22 = decoded22k?.monoPCM, full22.count >= 22050 * 2 * 4 {
+            managerVoice22k = UniversalAudioDecoder.extractCleanSpeechSegment(from: full22, maxOutputSeconds: 32.0)
+        }
+
         var managerAudioName = ""
         if managerVoice22k.count >= 22050 * 2 * 4 {
             let name = "mgr-\(callID.prefix(8).lowercased()).pcm"
             if (try? store.saveDataFile(managerVoice22k, to: store.learnedDir.appendingPathComponent(name))) != nil {
                 managerAudioName = name
             }
+        }
+
+        var learnedNote: LearnedNote? = nil
+        let combinedText = turns.map(\.text).joined(separator: " ")
+        if isVoiceNote && combinedText.count >= 12 {
+            learnedNote = LearnedNote(
+                fileName: url.lastPathComponent,
+                text: short(combinedText, 600),
+                durationSec: Int(decoded8k.durationSeconds.rounded()),
+                audioFile: managerAudioName
+            )
         }
 
         let wpm: Int
@@ -1273,8 +1593,10 @@ public enum CallLearningAnalyzer {
             managerAudioFile: managerAudioName
         )
 
-        let summary = "Разобрано реплик: \(turns.count) · Найдено связок «Клиент → Ваш ответ»: \(pairs.count) · Темп: \(wpm) слов/мин (рек. \(recSpeed)%) · Стиль: \(styleLabel)."
-        return CallAnalysisOutput(call: call, pairs: pairs, summary: summary)
+        let summary = learnedNote != nil
+            ? "Голосовое изучено ИИ (494M) в моменте! Запомнил манеру и фразы (\(turns.count) фрагм., \(wpm) слов/мин)."
+            : "Звонок изучен ИИ (494M) в моменте! Реплик: \(turns.count) · Связок «Клиент → Вы»: \(pairs.count) · Темп: \(wpm) слов/мин · Стиль: \(styleLabel)."
+        return CallAnalysisOutput(call: call, pairs: pairs, note: learnedNote, summary: summary)
     }
 
     private struct VADSegment {

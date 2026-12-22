@@ -7,12 +7,12 @@ struct SimulatorView: View {
     private let quickChips = [
         "Мне нужно КТС ОС",
         "Нет, не надо",
-        "Мне не интересно",
+        "Ты робот что ли? Какая погода?",
+        "А вы точно не мошенники?",
         "Дорого",
         "Уже есть охрана",
         "Я подумаю",
         "Директора нет, я секретарь",
-        "Да, я руководитель",
         "Скиньте КП в WhatsApp",
         "Сколько стоит в Москве?",
         "Сейчас занят",
@@ -23,16 +23,34 @@ struct SimulatorView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Quick sales mode selector right inside Simulator
-                Picker("Режим", selection: Binding(
-                    get: { vm.effectiveSettings.style },
-                    set: { vm.setSalesStyle($0) }
-                )) {
-                    Text("Мягкий").tag(0)
-                    Text("50/50").tag(1)
-                    Text("Агрессивный").tag(2)
+                VStack(spacing: 8) {
+                    HStack {
+                        Toggle(isOn: Binding(
+                            get: { vm.book.liveLLMEnabled },
+                            set: { vm.setLiveLLMEnabled($0) }
+                        )) {
+                            HStack(spacing: 6) {
+                                Text("Живой ИИ 494M")
+                                    .font(.caption.bold())
+                                StatusBadge(
+                                    vm.llmStatus == 2 ? "Готов" : (vm.llmStatus == 1 ? "Загрузка…" : "Сценарий"),
+                                    color: vm.llmStatus == 2 ? NevaTheme.accent : (vm.llmStatus == 1 ? NevaTheme.gold : .secondary)
+                                )
+                            }
+                        }
+                        .tint(NevaTheme.accent)
+                    }
+
+                    Picker("Режим", selection: Binding(
+                        get: { vm.effectiveSettings.style },
+                        set: { vm.setSalesStyle($0) }
+                    )) {
+                        Text("Мягкий").tag(0)
+                        Text("50/50").tag(1)
+                        Text("Агрессивный").tag(2)
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Color.white)
@@ -45,6 +63,16 @@ struct SimulatorView: View {
                             ForEach(vm.simMessages) { msg in
                                 messageBubble(msg)
                                     .id(msg.id)
+                            }
+                            if vm.simResponding {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text(vm.book.liveLLMEnabled && vm.llmStatus == 2 ? "494M ИИ думает и озвучивает ответ…" : "Подбираю ответ…")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
                             }
                         }
                         .padding(16)
@@ -59,7 +87,6 @@ struct SimulatorView: View {
 
                 Divider()
 
-                // Quick-reply chips
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(quickChips, id: \.self) { chip in
@@ -81,9 +108,8 @@ struct SimulatorView: View {
                 }
                 .background(NevaTheme.surface)
 
-                // Text & Voice Input Bar
                 HStack(spacing: 8) {
-                    TextField("Ответ клиента (или микрофон)", text: $inputText)
+                    TextField("Любой вопрос клиента (или микрофон)", text: $inputText)
                         .textFieldStyle(.roundedBorder)
                         .disabled(vm.simEnded || vm.simResponding || vm.isRecordingSim)
                         .onSubmit { sendTyped() }
@@ -141,6 +167,7 @@ struct SimulatorView: View {
 
     @ViewBuilder
     private func messageBubble(_ msg: SimMessage) -> some View {
+        let canPlay = !msg.clipIDs.isEmpty || (msg.livePCM8k != nil && !(msg.livePCM8k?.isEmpty ?? true))
         VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 6) {
             HStack {
                 if msg.isUser { Spacer(minLength: 48) }
@@ -151,9 +178,9 @@ struct SimulatorView: View {
                                 .font(.caption.bold())
                                 .foregroundColor(NevaTheme.accent)
                             Spacer()
-                            if !msg.clipIDs.isEmpty {
+                            if canPlay {
                                 Button {
-                                    vm.playClip(ids: msg.clipIDs)
+                                    vm.playSimMessage(msg)
                                 } label: {
                                     Image(systemName: "play.circle.fill")
                                         .font(.title3)

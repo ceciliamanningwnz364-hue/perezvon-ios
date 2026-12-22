@@ -140,6 +140,13 @@ public final class BookStore: @unchecked Sendable {
             }
         }
         b.voice = Self.resolveSpeaker(b, dataDir: dataDir)
+        // Auto-purge stale v4.0 cached greetings that mentioned "голосовой помощник / ИИ ассистент"
+        for introID in ["hello", "retail", "home"] {
+            if let oldIntro = b.texts[introID]?.lowercased(),
+               oldIntro.contains("голосовой помощник") || oldIntro.contains("ии ассистент") || oldIntro.contains("ии-ассистент") || oldIntro.contains("я робот") {
+                b.texts.removeValue(forKey: introID)
+            }
+        }
         for i in b.people.indices {
             if b.people[i].status == "Вызов" {
                 b.people[i].status = "Прерван"
@@ -475,6 +482,27 @@ public final class BookStore: @unchecked Sendable {
         }
     }
 
+    public func addLearnedNote(_ note: LearnedNote) throws {
+        book.learnedNotes.insert(note, at: 0)
+        if book.learnedNotes.count > 40 {
+            let removed = book.learnedNotes.removeLast()
+            if !removed.audioFile.isEmpty {
+                try? FileManager.default.removeItem(at: learnedDir.appendingPathComponent(removed.audioFile))
+            }
+        }
+        try save()
+    }
+
+    public func deleteLearnedNote(id: String) throws {
+        if let idx = book.learnedNotes.firstIndex(where: { $0.id == id }) {
+            let note = book.learnedNotes.remove(at: idx)
+            if !note.audioFile.isEmpty {
+                try? FileManager.default.removeItem(at: learnedDir.appendingPathComponent(note.audioFile))
+            }
+            try save()
+        }
+    }
+
     // MARK: - Settings, Rules, Routes, People
 
     public func updateSettings(_ x: Settings) throws {
@@ -492,6 +520,11 @@ public final class BookStore: @unchecked Sendable {
 
     public func setAppleSpeechEnabled(_ enabled: Bool) throws {
         book.appleSpeechEnabled = enabled
+        try save()
+    }
+
+    public func setLiveLLMEnabled(_ enabled: Bool) throws {
+        book.liveLLMEnabled = enabled
         try save()
     }
 

@@ -13,7 +13,17 @@ public struct SimMessage: Identifiable, Equatable {
     public let title: String
     public let text: String
     public let clipIDs: [String]
+    public let livePCM8k: Data?
     public let badge: String?
+
+    public init(isUser: Bool, title: String, text: String, clipIDs: [String] = [], livePCM8k: Data? = nil, badge: String? = nil) {
+        self.isUser = isUser
+        self.title = title
+        self.text = text
+        self.clipIDs = clipIDs
+        self.livePCM8k = livePCM8k
+        self.badge = badge
+    }
 }
 
 @MainActor
@@ -28,6 +38,9 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     @Published public var modelStatus: String = "Загрузка"
     @Published public var brainStatus: Int = 0 // 0=idle, 1=loading, 2=ready, -1=failed
+    @Published public var llmStatus: Int = 0   // 494M Vikhr-Qwen-2.5 LLM
+    @Published public var gigaAMStatus: Int = 0 // 240M Sber GigaAM-v3 ASR
+    @Published public var neuralTTSStatus: Int = 0 // Piper VITS Live Neural Russian TTS
     @Published public var appleSpeechAvailable: Bool = false
 
     @Published public var selectedTab: Int = 0
@@ -54,7 +67,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published public var simEnded: Bool = false
     @Published public var simResponding: Bool = false
 
-    // SIP credentials (memory only — never saved to disk)
+    // SIP credentials (persistently stored in iOS Keychain + UserDefaults — never resets!)
     @Published public var sipLogin: String = ""
     @Published public var sipServer: String = ""
     @Published public var sipPassword: String = ""
@@ -63,6 +76,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published public var sipTimeout: Int = 30
     @Published public var testPhone: String = ""
     @Published public var sipVerified: Bool = false
+    @Published public var sipSaved: Bool = false
 
     // Live Call / SIP Activity
     @Published public var activity: ActivityState = ActivityState()
@@ -71,7 +85,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published public var nextCardTarget: Person?
     @Published public var pendingCallPerson: Person?
 
-    // Personal manager (voice clone + multi-call analyzer)
+    // Personal manager (voice clone + multi-call & voice-note analyzer)
     @Published public var cloneBaseVoice: String = "dmitri"
     @Published public var cloneTau: Double = 0.22
     @Published public var cloneStatus: String = ""
@@ -125,7 +139,11 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     public var hasEnhancedRussianTTS: Bool {
-        SystemTTS.hasEnhancedRussianVoice()
+        neuralTTSStatus == 2 || SystemTTS.hasEnhancedRussianVoice()
+    }
+
+    public var asrReadyForUse: Bool {
+        gigaAMStatus == 2 || modelStatus == "Готово" || appleSpeechAvailable
     }
 
     // MARK: - Startup & Refresh
@@ -148,9 +166,33 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             self.store = s
             self.cloneBaseVoice = s.book.cloneBaseVoice
             self.cloneTau = s.book.cloneTau
+
+            // Auto-restore saved SIP account from iOS Keychain + UserDefaults
+            let savedSIP = SIPCredentialStore.load(dataDir: dataDir)
+            self.sipLogin = savedSIP.login
+            self.sipServer = savedSIP.server
+            self.sipPassword = savedSIP.password
+            self.sipPort = savedSIP.port
+            self.sipPrefix = savedSIP.prefix
+            self.sipTimeout = savedSIP.timeout
+            self.testPhone = savedSIP.testPhone
+            self.sipSaved = savedSIP.isConfigured
+
             refreshSnapshot()
             loadWaveformForSelectedStep()
             startVoskLoad()
+
+            // Boot NEVA 6.0 Ultra on-device neural engines in parallel
+            LocalSalesLLM.shared.start(bundleDir: bundleDir) { [weak self] st in
+                Task { @MainActor in self?.llmStatus = st }
+            }
+            GigaAMRecognizer.shared.start(bundleDir: bundleDir) { [weak self] st in
+                Task { @MainActor in self?.gigaAMStatus = st }
+            }
+            let initVoice = s.speaker() == "clone" ? s.book.cloneBaseVoice : s.speaker()
+            NeuralRussianTTS.shared.configure(bundleDir: bundleDir, initialVoice: initVoice) { [weak self] st in
+                Task { @MainActor in self?.neuralTTSStatus = st }
+            }
             AppleSpeechEngine.shared.requestAuthorizationIfNeeded { [weak self] _ in
                 Task { @MainActor in
                     self?.appleSpeechAvailable = AppleSpeechEngine.shared.isOnDeviceAvailable
@@ -483,7 +525,26 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
     }
 
-    // MARK: - Simulator
+    // MARK: - Simulator (Live 494M LLM + Real-Time RAG + Live Neural TTS)
+
+    public func setLiveLLMEnabled(_ enabled: Bool) {
+        guard let store else { return }
+        do {
+            try store.setLiveLLMEnabled(enabled)
+            refreshSnapshot()
+            resetSimulator(playAudio: false)
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    public func playSimMessage(_ msg: SimMessage) {
+        if let live = msg.livePCM8k, !live.isEmpty {
+            playRawPCM8k(live)
+        } else if !msg.clipIDs.isEmpty {
+            playClip(ids: msg.clipIDs)
+        }
+    }
 
     public func resetSimulator(playAudio: Bool = true) {
         guard !simResponding && !isRecordingSim else { return }
@@ -503,47 +564,99 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         let flowSnapshot = simFlow
         let currentSteps = steps
         let currentLengths = lengths
+        let speakerID = currentSpeaker
+        let customIntro = currentSteps.first { $0.id == "hello" }?.text ?? defaultScenario[0].text
+        let learnedPairs = book.learnedPairs
+        let learnedNotes = book.learnedNotes
+        let useLLM = book.liveLLMEnabled && LocalSalesLLM.shared.isReady
+        let speedPct = effectiveSettings.speed
+        let existingHistory: [ChatTurn] = simMessages.map {
+            ChatTurn(role: $0.isUser ? "user" : "assistant", text: $0.text)
+        }
+
+        if !initial {
+            simMessages.append(SimMessage(
+                isUser: true,
+                title: "Клиент",
+                text: text.isEmpty ? "Не удалось распознать речь" : text
+            ))
+        }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let (nextFlow, rawStep) = rules.next(flow: flowSnapshot, input: text) { t, ex in
-                SemanticBrain.shared.matchQuestion(t, extra: ex)
-            }
-            var resolvedStep = currentSteps.first { $0.id == rawStep.id } ?? rawStep
-            var clipIDs: [String] = []
-            if !nextFlow.part.isEmpty {
-                if let partStep = currentSteps.first(where: { $0.id == nextFlow.part }) {
-                    resolvedStep.text = partStep.text + " " + resolvedStep.text
+            if initial {
+                let (nextFlow, rawStep) = rules.next(flow: flowSnapshot, input: "")
+                let resolvedStep = currentSteps.first { $0.id == rawStep.id } ?? rawStep
+                let hasAudio = currentLengths[resolvedStep.id] != nil
+                Task { @MainActor in
+                    self.simFlow = nextFlow
+                    self.simMessages.append(SimMessage(
+                        isUser: false,
+                        title: "НЕВА · \(resolvedStep.title)",
+                        text: resolvedStep.text,
+                        clipIDs: hasAudio ? [resolvedStep.id] : []
+                    ))
+                    self.simEnded = false
+                    self.simResponding = false
+                    if playAudio && hasAudio && self.selectedTab == 2 {
+                        self.playClip(ids: [resolvedStep.id])
+                    }
                 }
-                clipIDs.append(nextFlow.part)
+                return
             }
-            clipIDs.append(resolvedStep.id)
-            let hasAudio = currentLengths[resolvedStep.id] != nil
+
+            let decision = SalesBrainCore.decideNextTurn(
+                rules: rules,
+                flow: flowSnapshot,
+                clientInput: text,
+                history: existingHistory,
+                speakerID: speakerID,
+                customIntro: customIntro,
+                learnedPairs: learnedPairs,
+                learnedNotes: learnedNotes,
+                useLLM: useLLM,
+                llmGenerator: useLLM ? { prompt, maxTok, temp in
+                    LocalSalesLLM.shared.generate(prompt: prompt, maxTokens: maxTok, temperature: temp)
+                } : nil
+            )
+
+            // If 494M LLM generated a live custom reply, synthesize it in a warm human neural voice!
+            var livePCM: Data? = nil
+            var clipIDs: [String] = []
+            if decision.usedLLM {
+                livePCM = NeuralRussianTTS.shared.synthesizeLiveReply8k(
+                    text: decision.reply,
+                    emotion: decision.emotion,
+                    store: store,
+                    speedPercent: speedPct
+                )
+            } else {
+                let f = decision.updatedFlow
+                if !f.part.isEmpty { clipIDs.append(f.part) }
+                if !f.last.isEmpty && currentLengths[f.last] != nil {
+                    clipIDs.append(f.last)
+                }
+            }
+
+            let ragSuffix = decision.ragExamplesUsed > 0 ? " · память +\(decision.ragExamplesUsed)" : ""
+            let badgeText: String? = decision.endStatus.isEmpty
+                ? (decision.usedLLM ? "494M ИИ\(ragSuffix)" : nil)
+                : "Итог · \(decision.endStatus)\(decision.updatedFlow.object.isEmpty ? "" : " · \(decision.updatedFlow.object)")"
 
             Task { @MainActor in
-                self.simFlow = nextFlow
-                if !initial {
-                    self.simMessages.append(SimMessage(
-                        isUser: true,
-                        title: "Клиент",
-                        text: text.isEmpty ? "Не удалось распознать речь" : text,
-                        clipIDs: [],
-                        badge: nil
-                    ))
-                }
-                let endBadge: String? = resolvedStep.end.isEmpty
-                    ? nil
-                    : "Итог · \(resolvedStep.end)\(nextFlow.object.isEmpty ? "" : " · \(nextFlow.object)")"
-                self.simMessages.append(SimMessage(
+                self.simFlow = decision.updatedFlow
+                let msg = SimMessage(
                     isUser: false,
-                    title: "НЕВА · \(resolvedStep.title)",
-                    text: resolvedStep.text,
-                    clipIDs: hasAudio ? clipIDs : [],
-                    badge: endBadge
-                ))
-                self.simEnded = !resolvedStep.end.isEmpty
+                    title: "НЕВА · \(decision.stepTitle)",
+                    text: decision.reply,
+                    clipIDs: clipIDs,
+                    livePCM8k: livePCM,
+                    badge: badgeText
+                )
+                self.simMessages.append(msg)
+                self.simEnded = !decision.endStatus.isEmpty
                 self.simResponding = false
-                if playAudio && hasAudio && self.selectedTab == 2 {
-                    self.playClip(ids: clipIDs)
+                if playAudio && self.selectedTab == 2 {
+                    self.playSimMessage(msg)
                 }
             }
         }
@@ -555,8 +668,8 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             return
         }
         guard !busy && !simResponding && !simEnded && !isRecordingAny else { return }
-        guard modelStatus == "Готово" || appleSpeechAvailable else {
-            showError(modelStatus == "Загрузка" ? "Дождитесь загрузки распознавания речи." : "Распознавание речи недоступно.")
+        guard asrReadyForUse else {
+            showError("Дождитесь загрузки распознавания речи (GigaAM / Vosk).")
             return
         }
         stopAudio()
@@ -865,16 +978,17 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     public func analyzeCalls(urls: [URL]) {
         guard let store, !urls.isEmpty, !analyzing, !busy else { return }
-        guard modelStatus == "Готово" || appleSpeechAvailable else {
-            showError("Дождитесь загрузки распознавания речи.")
+        guard asrReadyForUse else {
+            showError("Дождитесь загрузки распознавания речи (GigaAM / Vosk).")
             return
         }
         analyzing = true
         let useApple = book.appleSpeechEnabled
-        analysisStatus = "Начинаю разбор \(urls.count) звонков…"
+        analysisStatus = "Начинаю разбор \(urls.count) файлов (звонки и голосовые)…"
 
         DispatchQueue.global(qos: .userInitiated).async {
             var totalPairs = 0
+            var totalNotes = 0
             var processed = 0
             var lastSummary = ""
             var lastErr: String?
@@ -891,6 +1005,10 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
                         }
                     }
                     try store.addLearnedCall(output.call, newPairs: output.pairs)
+                    if let note = output.note {
+                        try store.addLearnedNote(note)
+                        totalNotes += 1
+                    }
                     totalPairs += output.pairs.count
                     processed += 1
                     lastSummary = output.summary
@@ -905,14 +1023,35 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
                 if processed > 0 {
                     self.analysisStatus = urls.count == 1
                         ? lastSummary
-                        : "Разобрано звонков: \(processed) из \(urls.count). Добавлено связок «Клиент → Ответ» и фраз в память ИИ: \(totalPairs)."
-                    self.showToast("Обучение на звонках завершено (\(totalPairs) приёмов).")
+                        : "Изучено в моменте: \(processed) из \(urls.count) файлов. Связок: \(totalPairs), голосовых заметок для 494M ИИ: \(totalNotes)."
+                    self.showToast("ИИ обучился в моменте! Новых знаний: \(totalPairs + totalNotes).")
                 } else if let e = lastErr {
                     self.analysisStatus = e
                     self.showError(e)
                 }
             }
         }
+    }
+
+    public func deleteLearnedNote(_ note: LearnedNote) {
+        guard let store else { return }
+        try? store.deleteLearnedNote(id: note.id)
+        refreshSnapshot()
+    }
+
+    public func cloneVoiceFromLearnedNote(_ note: LearnedNote) {
+        guard let store, !cloning, !busy else { return }
+        guard !note.audioFile.isEmpty else {
+            showError("В этом голосовом файле нет чистой речи для клонирования.")
+            return
+        }
+        let url = store.learnedDir.appendingPathComponent(note.audioFile)
+        guard let pcm22k = try? Data(contentsOf: url), pcm22k.count >= 22050 * 2 * 4 else {
+            showError("Нужно минимум 4 секунды чистой речи для клонирования.")
+            return
+        }
+        cloning = true
+        runVoiceClone(pcm22k: pcm22k, baseVoice: cloneBaseVoice, tau: cloneTau)
     }
 
     public func applyCallStyleAndTempo(_ call: LearnedCall) {
@@ -962,7 +1101,39 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         refreshSnapshot()
     }
 
-    // MARK: - SIP Operations & Calling
+    // MARK: - SIP Operations, Persistent Keychain Storage & Calling
+
+    public func persistSIPCredentials(showNotification: Bool = false) {
+        let acct = SavedSIPAccount(
+            login: sipLogin.trimmingCharacters(in: .whitespacesAndNewlines),
+            server: sipServer.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: sipPassword,
+            port: sipPort.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "5060" : sipPort.trimmingCharacters(in: .whitespacesAndNewlines),
+            prefix: sipPrefix,
+            timeout: sipTimeout,
+            testPhone: testPhone
+        )
+        SIPCredentialStore.save(acct, dataDir: store?.dataDir)
+        sipSaved = acct.isConfigured
+        if showNotification {
+            showToast("Учётная запись SIP сохранена в Keychain iPhone.")
+        }
+    }
+
+    public func clearSIPCredentials() {
+        SIPCredentialStore.clear(dataDir: store?.dataDir)
+        sipLogin = ""
+        sipServer = ""
+        sipPassword = ""
+        sipPort = "5060"
+        sipPrefix = "7"
+        sipTimeout = 30
+        testPhone = ""
+        sipVerified = false
+        sipSaved = false
+        warmPool.closeAll()
+        showToast("Учётная запись SIP очищена.")
+    }
 
     private func buildSIPConfig() -> SIPConfig {
         SIPConfig(
@@ -976,14 +1147,17 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     public func checkSIP() {
+        persistSIPCredentials()
         startSIPOperation(kind: "check", phone: "", script: "hello", city: "", basis: "", introOnly: false)
     }
 
     public func startTestCall(phone: String, script: String, city: String, introOnly: Bool) {
+        persistSIPCredentials()
         startSIPOperation(kind: "test", phone: phone, script: script, city: city, basis: "", introOnly: introOnly)
     }
 
     public func startClientCall(person: Person, script: String, city: String, basis: String) {
+        persistSIPCredentials()
         startSIPOperation(kind: "call", phone: person.phone, script: script, city: city, basis: basis, introOnly: false)
     }
 
@@ -1097,9 +1271,45 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         rules.script = scriptID(script)
         let bDir = bundleDir
         let useApple = book.appleSpeechEnabled
+        let useLiveLLM = book.liveLLMEnabled && LocalSalesLLM.shared.isReady && !(kind == "test" && introOnly)
+        let speakerID = currentSpeaker
+        let openingStepID = scriptID(script)
+        let openingText = steps.first { $0.id == openingStepID }?.text ?? steps.first?.text ?? defaultScenario[0].text
+        let learnedPairs = book.learnedPairs
+        let learnedNotes = book.learnedNotes
+        let speedPct = effectiveSettings.speed
         let capturedCfg = cfg
         let capturedClips = clips
         let pool = warmPool
+
+        let liveCallResponder: ((Flow, String, [ChatTurn]) -> (SalesLLMDecision, Data)?)? = useLiveLLM ? { curFlow, heard, hist in
+            let decision = SalesBrainCore.decideNextTurn(
+                rules: rules,
+                flow: curFlow,
+                clientInput: heard,
+                history: hist,
+                speakerID: speakerID,
+                customIntro: openingText,
+                learnedPairs: learnedPairs,
+                learnedNotes: learnedNotes,
+                useLLM: true,
+                llmGenerator: { prompt, maxTok, temp in
+                    LocalSalesLLM.shared.generate(prompt: prompt, maxTokens: maxTok, temperature: temp)
+                }
+            )
+            // If LLM produced a live reply, synthesize via on-device Piper VITS Neural TTS (or cloned voice)
+            if decision.usedLLM,
+               let pcm = NeuralRussianTTS.shared.synthesizeLiveReply8k(
+                text: decision.reply,
+                emotion: decision.emotion,
+                store: store,
+                speedPercent: speedPct
+               ) {
+                return (decision, pcm)
+            }
+            // Otherwise let RTPSession play the crisp pre-synthesized clip
+            return nil
+        } : nil
 
         DispatchQueue.global(qos: .userInitiated).async {
             var path: [String] = []
@@ -1150,6 +1360,8 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
                         cancel: cancel,
                         decoderFactory: CallRunner.makeVoskDecoderFactory(bundleDir: bDir, useAppleSpeech: useApple),
                         semanticMatch: { t, ex in SemanticBrain.shared.matchQuestion(t, extra: ex) },
+                        liveResponder: liveCallResponder,
+                        openingText: openingText,
                         event: logEvent
                     )
                 }

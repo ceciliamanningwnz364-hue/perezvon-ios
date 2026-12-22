@@ -22,7 +22,7 @@ jobs:
           path: build/piper-cache
           key: neva-piper-models-v1
 
-      - name: Cache synthesized NEVA 5.0 voices (8kHz PCM + 22.05kHz HD M4A)
+      - name: Cache synthesized NEVA voices (8kHz PCM + 22.05kHz HD M4A)
         id: voices-cache
         uses: actions/cache@v4
         with:
@@ -59,12 +59,12 @@ jobs:
   build-ipa:
     needs: synth-voices
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Replace repo voices with freshly synthesized NEVA 5.0 PCM + HD M4A voices
+      - name: Replace repo voices with synthesized PCM + HD M4A voices
         run: rm -rf voices voices_hd
 
       - name: Download synthesized voice bundle
@@ -73,18 +73,23 @@ jobs:
           name: neva-voices-v5
           path: .
 
-      - name: Cache downloaded iOS models and frameworks
+      - name: Cache NEVA 6.0 Ultra iOS models and frameworks
         uses: actions/cache@v4
         with:
           path: |
             build/vosk.zip
-            build/ort.zip
             build/ru.zip
-            build/resources/vocab.txt
-            build/resources/model.onnx
+            build/sherpa-ios.tar.bz2
+            build/ort117.tar.bz2
+            build/llama-xcf.zip
+            build/gigaam-v3.tar.bz2
+            build/tts-dmitri.tar.bz2
+            build/tts-denis.tar.bz2
+            build/tts-irina.tar.bz2
             build/resources/converter.onnx
             build/resources/ref_encoder.onnx
-          key: neva-ios-assets-v1
+            build/resources/vikhr-0.5b-q4_k_m.gguf
+          key: neva-ios-assets-v6-ultra
 
       - name: Show Xcode & Swift toolchain
         run: |
@@ -92,7 +97,7 @@ jobs:
           xcrun swiftc --version
           xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Run Swift tests & build unsigned ARM64 iOS IPA
+      - name: Run Swift tests & build unsigned ARM64 NEVA 6.0 Ultra IPA
         run: |
           set +e
           bash scripts/build.sh > build.log 2>&1
@@ -100,9 +105,9 @@ jobs:
           cat build.log
           if [ $rc -ne 0 ]; then
             {
-              grep -E "error:|ld:|undefined|fatal:|FAIL " build.log | head -n 40
+              grep -E "error:|ld:|undefined|fatal:|FAIL " build.log | head -n 45
               echo "--- TAIL ---"
-              tail -n 25 build.log
+              tail -n 30 build.log
             } | python3 -c "import sys; s=sys.stdin.read()[:3800]; print('::error title=Build failed::' + s.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
             exit $rc
           fi
@@ -116,17 +121,17 @@ jobs:
             build/NEVA-Swift-iPhone.sha256
           retention-days: 30
 
-      - name: Publish GitHub Release v5.0.0-swift
+      - name: Publish GitHub Release v6.0.0-swift
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v5.0.0-swift"
-          NOTES="НЕВА 5.0 Pro · Native Swift для iPhone (100% офлайн). Новое в 5.0: живое естественное приветствие без слов про ИИ + свободный редактор собственной стартовой речи; 62 реплики с эмоциональной интонацией (3 нейро-голоса 22.05 кГц HD + 8 кГц); понимание терминов КТС, ОС, ОПС, ГБР, СКУД, КП и выхода на ЛПР (Apple Neural Speech офлайн + расширенный Vosk + RuBERT Tiny2); 3 режима продаж и удержания (Мягкий / 50/50 / Агрессивный дожим до 4 ступеней); исправленная загрузка ЛЮБЫХ аудио/видео файлов (MP3, M4A, Диктофон, WAV, OGG/OPUS из Telegram/WhatsApp, MP4/MOV); HD клонирование голоса OpenVoice V2 (tau=0.22, VAD, усреднённый вектор, 22 кГц основа); обучение на ваших загруженных звонках с разделением Менеджер/Клиент. Для iOS 16.4+ (подпись через Sideloadly / AltStore)."
+          TAG="v6.0.0-swift"
+          NOTES="НЕВА 6.0 Ultra · Native Swift для iPhone (~795 млн параметров, 100% офлайн). Новое в 6.0 Ultra: 1) Живой диалоговый ИИ Vikhr-Qwen-2.5-0.5B-Instruct (494 млн параметров на llama.cpp) — сам понимает любые, даже неожиданные или «тупые» вопросы, не сливается, не говорит «я ИИ-ассистент», начинает с вашей стартовой речи и сам ведёт сделку к расчёту/КП; 2) Мощное распознавание речи Sber GigaAM-v3 Punct CTC (240 млн параметров, топ-1 для русской телефонной речи); 3) Живой нейросетевой голос Piper VITS INT8 прямо на iPhone (естественная эмоциональная русская речь для всех ответов ИИ + HD-клонирование OpenVoice V2); 4) Обучение в моменте на ваших голосовых сообщениях и звонках (RAG подаёт ваши реальные фразы и приёмы прямо в 494M ИИ); 5) Постоянное сохранение учётной записи SIP в iOS Keychain (больше не сбрасывается). Для iOS 16.4+ (подпись через Sideloadly / AltStore)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 --clobber
           else
             gh release create "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 \
               --target "$GITHUB_SHA" \
-              --title "НЕВА 5.0 Pro · Native Swift iPhone" \
+              --title "НЕВА 6.0 Ultra · 494M LLM + GigaAM 240M (iPhone)" \
               --notes "$NOTES"
           fi
