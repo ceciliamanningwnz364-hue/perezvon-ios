@@ -22,7 +22,7 @@ xcrun swiftc \
   Sources/Core/*.swift \
   Sources/SIP/SIPCore.swift \
   Tests/NevaCoreTests.swift \
-  -framework Foundation -framework CryptoKit -framework Compression \
+  -framework Foundation -framework CryptoKit -lcompression \
   -o "$D/neva-tests"
 "$D/neva-tests"
 
@@ -94,7 +94,7 @@ xcrun --sdk iphoneos swiftc \
   -framework SystemConfiguration \
   -framework UniformTypeIdentifiers \
   -framework CryptoKit \
-  -framework Compression \
+  -lcompression \
   -Xlinker -weak_framework -Xlinker CoreML \
   -lc++ -lz -lresolv \
   -Xlinker -dead_strip \
