@@ -1,0 +1,45 @@
+НЕВА — дополнительные сведения об озвучке
+
+В программу встроены 33 реплики, синтезированные в Piper для русскоязычного
+сценария. Использованы три модели ru_RU среднего качества. Звук приведён к
+моно PCM 16 бит, 8 кГц, изменены паузы и громкость. В приложении есть
+редактор для повторного синтеза. Модели не имитируют голос пользователя.
+
+1. Natasha — SOVA TTS, русская модель ru_RU-natasha-medium.
+Корпус SOVA-TTS / Natasha, SOVA, http://dataset.sova.ai/SOVA-TTS/natasha
+Лицензия исходных данных CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Модель и карточка
+https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/natasha/medium
+ONNX SHA256 e8b6fda373e043e0e45d806c92eb782aec3b92e7c04633f44eecde6cd9538b7e
+Для совместимости с загрузчиком Piper из конфигурации удалены пять
+многосимвольных ключей английских дифтонгов. Модель ONNX не изменялась.
+
+2. Dmitri и Denis — русский датасет с обозначением CC0 в карточках моделей.
+https://github.com/NabuCasa/voice-datasets
+https://creativecommons.org/publicdomain/zero/1.0/
+Модели из релиза Sherpa-ONNX на GitHub
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2
+SHA256 c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2
+SHA256 efa4c18e0b5e32b81d1b6df36b9d312831e5d545200e27848ef926a4cd930300
+Модели и конфигурации переименованы. См. приложенные исходные карточки моделей.
+
+Каталог моделей Piper, лицензия MIT в описании репозитория
+https://huggingface.co/rhasspy/piper-voices
+
+Windows speech components
+Piper and piper-phonemize by Michael Hansen, MIT
+https://github.com/rhasspy/piper/releases/tag/2023.11.14-2
+https://github.com/rhasspy/piper/tree/2023.11.14-2
+https://github.com/rhasspy/piper-phonemize
+Piper is invoked as a standalone command. Only the files needed for Russian
+speech are included. The distributed engine uses updated ONNX Runtime DLLs
+from Microsoft ONNX Runtime 1.22.1, MIT
+https://pypi.org/project/onnxruntime/1.22.1/
+https://github.com/microsoft/onnxruntime/tree/v1.22.1
+eSpeak NG by the eSpeak NG project, based on eSpeak by Jonathan Duddington.
+License GPLv3 or later (see ../GPL-3.txt). Source and build instructions
+https://github.com/rhasspy/espeak-ng
+https://github.com/espeak-ng/espeak-ng
+https://github.com/rhasspy/piper-phonemize/blob/master/CMakeLists.txt
