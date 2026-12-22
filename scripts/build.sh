@@ -8,7 +8,7 @@ mkdir -p "$D/resources"
 fetch() {
   local dst="$1" url="$2" digest="$3"
   if [[ ! -f "$dst" ]]; then
-    curl -fL --retry 3 "$url" -o "$dst.partial"
+    curl -fL --retry 6 --retry-all-errors --retry-delay 3 --connect-timeout 20 "$url" -o "$dst.partial"
     mv "$dst.partial" "$dst"
   fi
   printf '%s  %s\n' "$digest" "$dst" | shasum -a 256 -c -
