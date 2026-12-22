@@ -741,10 +741,16 @@ public enum AudioHelper {
     public static func waveformBars(from pcm8k: Data, count: Int = 60) -> [CGFloat] {
         let samples = pcm8k.count / 2
         guard samples >= count else {
-            return (0..<count).map { i in
+            var fallback: [CGFloat] = []
+            fallback.reserveCapacity(count)
+            for i in 0..<count {
                 let x = Double(i)
-                return CGFloat(0.15 + 0.55 * abs(sin(x * 2.1)) * (0.4 + 0.6 * pow(sin(x * 0.25), 2)))
+                let a = abs(sin(x * 2.1))
+                let s = sin(x * 0.25)
+                let b = 0.4 + 0.6 * s * s
+                fallback.append(CGFloat(0.15 + 0.55 * a * b))
             }
+            return fallback
         }
         let step = max(1, samples / count)
         var bars: [CGFloat] = []
