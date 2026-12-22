@@ -1,0 +1,544 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ScenarioView: View {
+    @ObservedObject var vm: NevaViewModel
+    @State private var showStepsDrawer = false
+    @State private var showEditText = false
+    @State private var showOwnTools = false
+    @State private var showAudioImporter = false
+    @State private var extraWordsText = ""
+
+    private var currentStep: Step {
+        vm.steps.indices.contains(vm.selectedStepIndex) ? vm.steps[vm.selectedStepIndex] : defaultScenario[0]
+    }
+
+    private var isOwn: Bool {
+        vm.book.own[currentStep.id] == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    statusBar
+                    dashboardGrid
+                    stepSelectorCard
+                    detailCard
+                    logicHintCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(NevaTheme.surface)
+            .navigationTitle("Сценарий")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger))
+                            .frame(width: 8, height: 8)
+                        Text(vm.modelStatus == "Готово" ? "Речь готова" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Нет модели"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        vm.selectedTab = 3
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                            Text(vm.sipVerified ? "SIP ✓" : "SIP")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundColor(vm.sipVerified ? NevaTheme.accent : NevaTheme.primary)
+                    }
+                }
+            }
+            .onAppear { syncStepState() }
+            .onChange(of: vm.selectedStepIndex) { _ in syncStepState() }
+            .sheet(isPresented: $showStepsDrawer) {
+                StepListSheet(vm: vm, isPresented: $showStepsDrawer)
+            }
+            .sheet(isPresented: $showEditText) {
+                EditStepTextSheet(vm: vm, step: currentStep, stepIndex: vm.selectedStepIndex, isPresented: $showEditText)
+            }
+            .fileImporter(
+                isPresented: $showAudioImporter,
+                allowedContentTypes: [.audio, .wav, .mp3],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let u = urls.first {
+                    vm.importOwnAudioFile(url: u)
+                }
+            }
+        }
+    }
+
+    private func syncStepState() {
+        extraWordsText = vm.book.extra[currentStep.id] ?? ""
+        showOwnTools = isOwn
+    }
+
+    @ViewBuilder
+    private var statusBar: some View {
+        if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
+            HStack {
+                Text(vm.modelStatus)
+                    .font(.footnote)
+                    .foregroundColor(NevaTheme.danger)
+                Spacer()
+                Button("Повторить") { vm.startVoskLoad() }
+                    .font(.footnote.bold())
+            }
+            .padding(12)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(NevaTheme.danger.opacity(0.3)))
+        }
+    }
+
+    private var dashboardGrid: some View {
+        let items: [(String, String, Int)] = [
+            ("Заявки", "\(vm.book.people.count)", 1),
+            ("Звонки", "\(vm.book.journal.count)", 4),
+            ("Интерес", "\(vm.interestedPeople.count)", 4),
+            ("Голос", speakerNames[vm.currentSpeaker] ?? vm.currentSpeaker, 4),
+        ]
+        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            ForEach(items, id: \.0) { item in
+                Button {
+                    vm.selectedTab = item.2
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(item.0)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Text(item.1)
+                            .font(.headline.bold())
+                            .foregroundColor(NevaTheme.primary)
+                            .lineLimit(1)
+                    }
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var stepSelectorCard: some View {
+        let readyCount = vm.lengths.count
+        let total = max(1, vm.steps.count)
+        return Button {
+            showStepsDrawer = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Реплика \(vm.selectedStepIndex + 1) из \(vm.steps.count)")
+                        .font(.subheadline.bold())
+                        .foregroundColor(NevaTheme.primary)
+                    Spacer()
+                    Text("\(readyCount) из \(vm.steps.count) готовы")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Image(systemName: "list.bullet")
+                        .foregroundColor(NevaTheme.accent)
+                }
+                ProgressView(value: Double(readyCount), total: Double(total))
+                    .tint(NevaTheme.accent)
+            }
+            .padding(14)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var detailCard: some View {
+        let s = currentStep
+        let durationSec = Int(ceil(vm.lengths[s.id] ?? 0))
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                StatusBadge(s.group, color: NevaTheme.accent)
+                Spacer()
+                Button {
+                    showEditText = true
+                } label: {
+                    Label("Изменить текст", systemImage: "pencil")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(NevaTheme.accent)
+                }
+                .disabled(vm.busy)
+            }
+
+            Text(s.title)
+                .font(.title3.bold())
+                .foregroundColor(NevaTheme.primary)
+
+            Text(s.text)
+                .font(.body)
+                .foregroundColor(.primary)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NevaTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            // Audio Studio Box
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Голос")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white.opacity(0.75))
+                    Spacer()
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        let voiceIDs = factorySpeakerOrder + (vm.hasClonedVoice ? ["clone"] : [])
+                        ForEach(voiceIDs, id: \.self) { v in
+                            let selected = vm.currentSpeaker == v
+                            Button(speakerNames[v] ?? v) {
+                                vm.selectVoice(v)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(selected ? NevaTheme.mint : Color.white.opacity(0.14))
+                            .foregroundColor(selected ? NevaTheme.primary : .white)
+                            .clipShape(Capsule())
+                        }
+                    }
+                }
+
+                HStack {
+                    Text(vm.isRecordingStep ? "Идёт запись" : (isOwn ? "Своя запись" : "\(speakerNames[vm.currentSpeaker] ?? "") · \(s.title)"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text(formatClock(vm.isRecordingStep ? vm.recordElapsed : durationSec))
+                        .font(.caption.monospacedDigit())
+                        .foregroundColor(.white.opacity(0.8))
+                }
+
+                HStack(spacing: 12) {
+                    Button {
+                        vm.togglePlaySelectedStep()
+                    } label: {
+                        Image(systemName: vm.isPlaying ? "stop.fill" : "play.fill")
+                            .font(.headline)
+                            .foregroundColor(NevaTheme.primary)
+                            .frame(width: 42, height: 42)
+                            .background(NevaTheme.mint)
+                            .clipShape(Circle())
+                    }
+                    .disabled(vm.lengths[s.id] == nil || vm.isRecordingStep)
+
+                    WaveformView(
+                        bars: vm.isRecordingStep ? vm.liveWaveBars : vm.currentWaveform,
+                        color: vm.isRecordingStep ? Color(red: 1.0, green: 0.61, blue: 0.51) : NevaTheme.mint
+                    )
+                    .frame(height: 44)
+                }
+            }
+            .padding(14)
+            .background(NevaTheme.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+
+            // Own Recording Controls
+            HStack {
+                Text(isOwn ? "Сейчас звучит ваша запись." : (vm.lengths[s.id] != nil ? "Нажмите на имя, чтобы послушать голос." : "Звук недоступен. Восстановите через «Изменить текст»."))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button(showOwnTools ? "Скрыть" : "Своя запись") {
+                    withAnimation { showOwnTools.toggle() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(NevaTheme.accent)
+            }
+
+            if showOwnTools || vm.isRecordingStep {
+                HStack(spacing: 10) {
+                    Button {
+                        vm.toggleStepRecording()
+                    } label: {
+                        Label(vm.isRecordingStep ? "Остановить" : (isOwn ? "Перезаписать" : "Записать"),
+                              systemImage: vm.isRecordingStep ? "stop.fill" : "mic.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(vm.isRecordingStep ? NevaTheme.danger : NevaTheme.primary)
+                            .foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .disabled(vm.busy)
+
+                    Button {
+                        showAudioImporter = true
+                    } label: {
+                        Label("Файл", systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(NevaTheme.surface)
+                            .foregroundColor(NevaTheme.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .disabled(vm.busy || vm.isRecordingStep)
+                }
+
+                if isOwn {
+                    Button("Вернуть системный голос") {
+                        vm.restoreFactoryForSelectedStep()
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(NevaTheme.accent)
+                    .disabled(vm.busy || vm.isRecordingStep)
+                }
+            }
+
+            // Quick Branch Link
+            if let branchRow = vm.branches[s.id], let yesID = branchRow["yes"] {
+                let targetTitle = vm.steps.first(where: { $0.id == yesID })?.title ?? yesID
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Если клиент скажет «да»")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Label(targetTitle, systemImage: "arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(NevaTheme.primary)
+                    }
+                    Spacer()
+                    Button("Все ветки") {
+                        vm.selectedBranchSource = s.id
+                        vm.selectedTab = 4
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(NevaTheme.accent)
+                }
+                .padding(12)
+                .background(NevaTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            // Extra trigger phrases
+            if !s.hints.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Слова клиента")
+                        .font(.subheadline.bold())
+                    Text("Например: \(s.hints).")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    HStack(spacing: 8) {
+                        TextField("Свои фразы через запятую", text: $extraWordsText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.subheadline)
+                        Button("Сохранить") {
+                            vm.saveExtraWords(id: s.id, words: extraWordsText)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(NevaTheme.surface)
+                        .foregroundColor(NevaTheme.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            // Prev / Next footer
+            HStack {
+                Button {
+                    vm.selectStep(index: vm.selectedStepIndex - 1)
+                } label: {
+                    Label("Назад", systemImage: "chevron.left")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .disabled(vm.selectedStepIndex == 0 || vm.busy || vm.isRecordingStep)
+
+                Spacer()
+
+                Button {
+                    if vm.selectedStepIndex == vm.steps.count - 1 {
+                        vm.selectedTab = 2
+                    } else {
+                        vm.selectStep(index: vm.selectedStepIndex + 1)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(vm.selectedStepIndex == vm.steps.count - 1 ? "В тренажёр" : "Далее")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(NevaTheme.primary)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .disabled(vm.busy || vm.isRecordingStep)
+            }
+            .padding(.top, 4)
+        }
+        .padding(16)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var logicHintCard: some View {
+        let s = currentStep
+        let msg: String
+        if s.group == "Ответ" {
+            msg = "Этот ответ прозвучит перед уточняющим вопросом."
+        } else if !s.end.isEmpty {
+            msg = "Разговор завершится с результатом «\(s.end)»."
+        } else if s.id == "retry" {
+            msg = "При повторном неясном ответе бот попрощается."
+        } else {
+            msg = "В звонке бот ждёт ответ после реплики. Просьба больше не звонить добавляет номер в стоп-лист."
+        }
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle")
+                .foregroundColor(NevaTheme.accent)
+            Text(msg)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct WaveformView: View {
+    let bars: [CGFloat]
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = max(1, bars.count)
+            let spacing: CGFloat = 2
+            let width = max(2, (geo.size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            HStack(alignment: .center, spacing: spacing) {
+                ForEach(0..<bars.count, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: width / 2)
+                        .fill(color)
+                        .frame(width: width, height: max(4, bars[i] * geo.size.height))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct StepListSheet: View {
+    @ObservedObject var vm: NevaViewModel
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(vm.steps.enumerated()), id: \.element.id) { idx, step in
+                    Button {
+                        vm.selectStep(index: idx)
+                        isPresented = false
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(String(format: "%02d", idx + 1))
+                                .font(.caption.monospacedDigit().bold())
+                                .foregroundColor(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.title)
+                                    .font(.subheadline.weight(idx == vm.selectedStepIndex ? .bold : .regular))
+                                    .foregroundColor(.primary)
+                                Text(step.group)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: vm.lengths[step.id] != nil ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(vm.lengths[step.id] != nil ? NevaTheme.accent : .secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Все реплики (\(vm.steps.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { isPresented = false }
+                }
+            }
+        }
+    }
+}
+
+struct EditStepTextSheet: View {
+    @ObservedObject var vm: NevaViewModel
+    let step: Step
+    let stepIndex: Int
+    @Binding var isPresented: Bool
+    @State private var text: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Для изменённых фраз используется русский системный голос iPhone с разными настройками высоты и темпа.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    TextEditor(text: $text)
+                        .frame(minHeight: 120)
+                    HStack {
+                        Button("Исходный текст") {
+                            if defaultScenario.indices.contains(stepIndex) {
+                                text = defaultScenario[stepIndex].text
+                            }
+                        }
+                        .font(.footnote)
+                        Spacer()
+                        Text("\(text.count) / 220")
+                            .font(.caption.monospacedDigit())
+                            .foregroundColor(text.count > 220 ? NevaTheme.danger : .secondary)
+                    }
+                } header: {
+                    Text("Что скажет помощник")
+                } footer: {
+                    Text((step.id == "hello" ? "Представьте помощника и компанию. " : "") + "Сохраните смысл вопроса, чтобы ответы вели в нужные ветки." + (vm.book.own[step.id] == true ? " Своя запись будет отключена." : ""))
+                }
+            }
+            .navigationTitle(step.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { text = step.text }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { isPresented = false }
+                        .disabled(vm.busy)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if vm.busy {
+                        ProgressView()
+                    } else {
+                        Button("Озвучить и сохранить") {
+                            vm.saveStepText(id: step.id, text: text) {
+                                isPresented = false
+                            }
+                        }
+                        .disabled(text.count > 220 || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }
+    }
+}

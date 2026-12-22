@@ -1,0 +1,50 @@
+name: Build NEVA iOS IPA (Swift)
+
+on:
+  push:
+    branches: [main, swift-native]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift toolchain
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Run Swift tests & build unsigned ARM64 iOS IPA
+        run: bash scripts/build.sh
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEVA-Swift-iPhone-IPA
+          path: |
+            build/NEVA-Swift-iPhone.ipa
+            build/NEVA-Swift-iPhone.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v4.0.0-swift"
+          NOTES="Нативная версия НЕВА 4.0 для iPhone, полностью переписанная на Swift + SwiftUI (с C++ мостом для ONNX Runtime и C API Vosk). Без Go, WebView, JavaScript, HTML/CSS и Python. Для iOS 16.4 и новее (подпись через Sideloadly / AltStore)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 --clobber
+          else
+            gh release create "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 \
+              --target "$GITHUB_SHA" \
+              --title "НЕВА 4.0 · Native Swift iPhone" \
+              --notes "$NOTES"
+          fi
