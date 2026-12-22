@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>НЕВА · iPhone</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <img src="/logo.svg" width="38" alt="" /><b>НЕВА</b><small>3.0</small>
+      </div>
+      <div class="small caps">Рабочее место</div>
+      <nav id="nav"></nav>
+      <div class="bottom">
+        <div class="local">
+          <strong
+            ><i class="led"></i><span id="model">Загрузка модели</span></strong
+          >
+          <div>Распознавание на iPhone</div>
+        </div>
+        <button id="leave" data-icon="exit">Выйти</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div class="phoneBrand"><img src="/logo.svg" width="25" alt="">НЕВА</div><div class="crumb">
+          <span>Голосовой менеджер</span><span class="sep">/</span
+          ><b id="pageName">Сценарий</b>
+        </div>
+        <button id="speechStatus" class="link"></button><button id="sipBadge" class="link" data-icon="antenna">
+          Mango SIP
+        </button>
+      </header>
+      <div id="workspace">
+      <div id="warning" class="card padded" hidden><span id="warnText"></span> <button class="border" id="retryModel">Повторить загрузку</button></div>
+      <section id="personal" hidden>
+      <div class="intro"><div><h1>Мой менеджер</h1><p>Настройте манеру разговора и голос. Записи обрабатываются на этом iPhone.</p></div></div>
+      <div class="simGrid">
+      <div>
+      <article class="card padded"><h3>Тембр по записи</h3><span class="badge" id="brain"></span>
+      <p>Загрузите 5–30 секунд своей чистой речи без музыки. Программа перенесёт тембр на все реплики Дмитрия. Интонация и произношение могут отличаться.</p>
+      <label>Мой образец · WAV или MP3<input type="file" id="reference" accept="audio/*"></label>
+      <label class="agree"><input type="checkbox" id="mine">Это мой голос, я разрешаю его обработку.</label>
+      <div class="actions"><button id="cloneVoice" class="dark">Создать голос</button><button id="deleteVoice" class="border" hidden>Удалить голос</button></div>
+      <p id="voiceInfo" class="hint" role="status"></p></article>
+      <article class="card padded"><h3>Тарифы для бизнеса</h3><p>Пультовая охрана в месяц</p>
+      <div class="rate">Москва и область <b>от 4 500 ₽</b></div><div class="rate">Санкт-Петербург <b>от 3 000 ₽</b></div><div class="rate">ЮФО <b>от 3 500 ₽</b></div>
+      <p class="hint">Стартовые цены из комплекта. Озвученные условия можно менять в разделе «Сценарий».</p></article></div>
+      <article class="card padded"><h3>Разбор разговора</h3><p>Выберите обезличенную запись, которую вам разрешено анализировать. Для измерения темпа лучше использовать отдельную дорожку менеджера.</p>
+      <label>Разговор · до 10 минут, 30 МБ<input type="file" accept="audio/*" id="sample"></label>
+      <button class="dark" id="analyze">Разобрать запись</button><p id="analysis" role="status"></p>
+      <div id="training" hidden><label>Что удалось распознать<textarea id="transcript" rows="6"></textarea></label>
+      <label>Пример вопроса клиента<input id="example" maxlength="160" placeholder="Например, у меня живёт лабрадор"></label>
+      <label>Подходящий ответ<select id="topic"></select></label>
+      <div class="actions"><button id="learn" class="border">Запомнить пример</button><button id="tempo" class="border">Применить темп</button></div>
+      <p class="hint">Проверьте расшифровку и выберите фразу. Примеры помогают узнавать похожие вопросы. Темп меняет скорость воспроизведения в пределах 10%.</p></div>
+      </article></div></section>
+        <section id="script">
+          <div class="intro">
+            <div>
+              <h1>Сценарий</h1>
+              <p>
+                Настройте реплики и проверьте диалог без звонка.
+              </p>
+            </div>
+            <div class="actions">
+              <button id="toRoutes" class="border" data-icon="routes">
+                Ветки</button
+              ><button class="dark" id="toSim" data-icon="play">
+                В тренажёр
+              </button>
+            </div>
+          </div>
+          <div id="dash"></div><div class="editor">
+            <article class="card list">
+              <div class="listHead">
+                <div class="row">
+                  <h3>Реплики</h3>
+                  <span class="muted" id="count"></span>
+                </div>
+                <div class="rail"><i id="progress"></i></div>
+              </div>
+              <div id="steps"></div>
+            </article>
+            <div id="detail">
+              <article class="card padded">
+                <div class="row">
+                  <span id="group" class="badge"></span
+                  ><span id="index" class="muted"></span>
+                </div>
+                <div class="row heading">
+                  <h2 id="title"></h2>
+                  <button class="link" id="editText" data-icon="edit">
+                    Изменить текст
+                  </button>
+                </div>
+                <div class="prompt" id="copy"></div>
+                <div class="studio">
+                  <div class="row voiceTop">
+                    <div>Голос</div>
+                    <div id="speakers"></div>
+                  </div>
+                  <div class="row">
+                    <b id="audioTitle">Ваша запись</b
+                    ><time id="duration">00:00</time>
+                  </div>
+                  <div class="player">
+                    <button id="play" aria-label="Воспроизвести"></button
+                    ><canvas id="wave" height="110" width="1000"></canvas>
+                  </div>
+                </div>
+                <div class="row studioBottom">
+                  <span id="audioHint" class="muted"></span
+                  ><button class="link" id="ownToggle">Своя запись</button>
+                </div>
+                <div id="ownTools" class="actions" hidden>
+                  <button id="rec" class="dark" data-icon="mic">
+                    Записать
+                  </button>
+                  <button id="up" class="border" data-icon="upload">
+                    Добавить файл
+                  </button>
+                  <button id="factory" class="link" hidden>
+                    Вернуть голос
+                  </button>
+                  <input
+                    id="audio"
+                    type="file"
+                    accept=".wav,.mp3,audio/mpeg,audio/wav"
+                    hidden
+                  />
+                </div>
+                <div class="row linkBox" id="quickRoute"></div>
+                <div id="rules"></div>
+                <div class="row foot">
+                  <button id="prev" class="link" data-icon="left">Назад</button
+                  ><button id="next" class="dark"></button>
+                </div>
+              </article>
+              <div id="logic"></div>
+            </div>
+          </div>
+        </section>
+        <section id="routes" hidden>
+          <div class="intro">
+            <div>
+              <h1>Ветки разговора</h1>
+              <p>
+                Выберите вопрос слева и укажите, что бот скажет в ответ на слова
+                клиента.
+              </p>
+            </div>
+            <button class="dark" id="testRoute" data-icon="play">
+              В тренажёр
+            </button>
+          </div>
+          <div class="editor">
+            <article class="card list">
+              <div class="listHead"><h3>Вопросы бота</h3></div>
+              <div id="questions"></div>
+            </article>
+            <article class="card padded" id="routeForm"></article>
+          </div>
+        </section>
+        <section id="sim" hidden>
+          <div class="intro">
+            <div>
+              <h1>Тренажёр</h1>
+              <p>Отвечайте за клиента. Номер и подключение к Mango не нужны.</p>
+            </div>
+            <button id="reset" class="border" data-icon="refresh">
+              Сначала
+            </button>
+          </div>
+          <div class="simGrid">
+            <article class="card dialog">
+              <div class="row topLine">
+                <h3>Пробный диалог</h3>
+                <span class="badge">Без звонка</span>
+              </div>
+              <div id="messages"></div>
+              <div class="write">
+                <input
+                  id="phrase"
+                  placeholder="Ответ клиента"
+                  maxlength="300"
+                /><button
+                  id="talk"
+                  class="border"
+                  data-icon="mic"
+                  aria-label="Ответить голосом"
+                  title="Записать ответ"
+                ></button
+                ><button
+                  id="send"
+                  class="dark"
+                  data-icon="send"
+                  aria-label="Отправить"
+                ></button>
+              </div>
+            </article>
+            <article class="card padded examples">
+              <h3>Примеры ответов</h3>
+              <p>Нажмите на фразу, чтобы увидеть следующую реплику.</p>
+              <div id="chips"></div>
+              <hr />
+              <h3>Как это работает</h3>
+              <p>
+                Бот ждёт ответ после своей записи. Скажите короткую фразу и
+                остановите микрофон. В звонке конец ответа определяется по
+                паузе.
+              </p>
+              <p>
+                Тренировка не изменяет заявки, отчёты и стоп-лист. При смене
+                голоса диалог начнётся заново.
+              </p>
+              <button class="link" id="backScript" data-icon="edit">
+                К сценарию
+              </button>
+            </article>
+          </div>
+        </section>
+        <section id="contacts" hidden>
+          <div class="intro">
+            <div>
+              <h1>Заявки</h1>
+              <p>Выберите клиента, который запросил обратный звонок.</p>
+            </div>
+            <div class="actions">
+              <button class="border report" data-icon="download">Отчёт</button
+              ><button class="dark" data-icon="upload" id="import">
+                Импорт Excel
+              </button>
+            </div>
+          </div>
+          <div id="stats"></div>
+          <article class="card">
+            <div class="tools">
+              <input
+                type="search"
+                id="query"
+                placeholder="Найти имя или номер"
+              /><select id="filter" aria-label="Фильтр по статусу"></select
+              ><button id="clear" class="link" data-icon="trash">
+                Очистить
+              </button>
+            </div>
+            <div id="people"></div>
+            <div class="row pager" id="pager"></div>
+          </article>
+          <p class="hint" id="blockCount"></p>
+        </section>
+        <section id="leads" hidden>
+          <div class="intro">
+            <div>
+              <h1>Заинтересованные</h1>
+              <p>Клиенты, которые попросили обратный звонок или расчёт.</p>
+            </div>
+            <button id="downloadLeads" class="dark" data-icon="download">
+              Скачать список
+            </button>
+          </div>
+          <article class="card">
+            <div class="tools">
+              <input
+                type="search"
+                placeholder="Найти имя или номер"
+                id="findLead"
+              /><select id="leadMode" aria-label="Статус обработки">
+                <option value="">Все заявки</option>
+                <option value="open">Ждут звонка</option>
+                <option value="done">Обработаны</option></select
+              ><b id="leadCount"></b>
+            </div>
+            <div id="leadTable"></div>
+          </article>
+          <p class="hint">
+            Проверьте заявку перед звонком. Автоматического перевода на
+            сотрудника нет. В Excel попадёт весь список заинтересованных.
+          </p>
+        </section>
+        <section id="history" hidden>
+          <div class="intro">
+            <div>
+              <h1>Отчёты</h1>
+              <p>
+                Сводка и ход разговора по каждой заявке. Тренировки и тесты не
+                учитываются.
+              </p>
+            </div>
+            <button class="border report" data-icon="download">
+              Скачать Excel
+            </button>
+          </div>
+          <div id="summary"></div>
+          <h3 class="logtitle">Журнал звонков</h3>
+          <article class="card" id="journal"></article>
+        </section>
+        <section id="sip" hidden>
+          <div class="intro">
+            <div>
+              <h1>Телефония</h1>
+              <p>
+                Подключите SIP-линию Mango. Во время звонка оставьте приложение открытым и не блокируйте iPhone.
+              </p>
+            </div>
+          </div>
+          <div class="simGrid">
+            <article class="card padded">
+              <h3>Учётная запись SIP</h3>
+              <label
+                >Логин<input
+                  id="login" autocapitalize="none" spellcheck="false" autocorrect="off"
+                  placeholder="Логин или логин@домен"
+                  autocomplete="off"
+              /></label>
+              <label
+                >Домен SIP<input
+                  id="server" autocapitalize="none" spellcheck="false" autocorrect="off"
+                  placeholder="Домен из кабинета Mango"
+                  autocomplete="off"
+              /></label>
+              <label
+                >Пароль SIP<input
+                  id="pwd"
+                  type="password"
+                  placeholder="Введите пароль линии"
+                  autocomplete="new-password"
+              /></label>
+              <div class="three">
+                <label
+                  >Порт UDP<input
+                    id="port"
+                    type="number"
+                    value="5060"
+                    min="1"
+                    max="65535" /></label
+                ><label
+                  >Формат<select id="prefix">
+                    <option value="7">7…</option>
+                    <option value="+7">+7…</option>
+                    <option value="8">8…</option>
+                  </select></label
+                ><label
+                  >Ожидание, с<input
+                    id="timeout"
+                    type="number"
+                    value="30"
+                    min="10"
+                    max="60"
+                /></label>
+              </div>
+              <div class="foot">
+                <button id="check" class="dark" data-icon="antenna">
+                  Проверить регистрацию
+                </button>
+              </div>
+              <p class="hint">
+                Регистрация без звонка. Линия останется готовой до 45 секунд. Данные
+                SIP нужно вводить заново после обновления страницы.
+              </p>
+            </article>
+            <div>
+              <article class="card padded">
+                <h3>Тест на свой номер</h3>
+                <p>
+                  Проверьте качество звука и диалог на своём телефоне. Действует
+                  тариф Mango.
+                </p>
+                <label
+                  >Ваш телефон<input
+                    id="self"
+                    placeholder="+7 (___) ___-__-__"
+                    type="tel"
+                /></label>
+                <button class="dark" id="test" data-icon="phone">
+                  Позвонить на мой номер
+                </button>
+              </article>
+              <article class="card padded"><h3>Настройки разговора</h3>
+      <label>Пауза после речи, секунд<input type="number" id="delay" min="0.15" max="3" step="0.05" value="0.35"></label>
+      <label>Следующая карточка, секунд · 0 отключает<input type="number" id="nextDelay" min="0" max="300" value="10"></label>
+      <label>Лимит контактов · до 5 000<input type="number" id="capacity" min="1" max="5000" value="5000"></label>
+      <label>Стиль<select id="styleMode"><option>Мягкий · больше вопросов</option><option selected>Баланс 50/50</option><option>Уверенный · раньше предложить расчёт</option></select></label>
+      <label>Скорость речи, %<input type="number" id="tempoRate" min="90" max="110" value="100"></label>
+      <button id="saveSettings" class="dark">Сохранить</button>
+      <p class="hint">Пауза задаёт порог тишины. Распознавание и сеть добавляют время. Следующий вызов всегда нужно подтвердить вручную.</p></article><div class="note">
+                <b>Локальный режим</b>
+                <p>
+                  Распознавание работает на iPhone без API и подписки. Речь
+                  клиента не сохраняется в аудиофайл. Звонок проходит через
+                  Mango по SIP/UDP и RTP без шифрования.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <dialog id="modal"><div id="box"></div></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

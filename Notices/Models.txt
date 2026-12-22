@@ -1,0 +1,10 @@
+Vosk API v0.3.47, Kaldi, OpenFst (Apache 2.0)
+https://github.com/artemio-vk/vosk-ios-build
+https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+ONNX Runtime 1.24.2 by Microsoft (MIT)
+https://github.com/Trickfest/ONNXRuntimeAppleArtifacts
+RuBERT-tiny2 by cointegrated (MIT) https://huggingface.co/cointegrated/rubert-tiny2
+Экспорт ONNX https://huggingface.co/fissium/rubert-tiny2 (Apache 2.0)
+OpenVoice V2 by MyShell.ai (MIT) https://github.com/myshell-ai/OpenVoice
+Модели ONNX int8 https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX
+Подробности об исходных голосах Piper в папке Piper. Синтез изменённого текста на iPhone выполняется средствами iOS.
