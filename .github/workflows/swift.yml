@@ -1,0 +1,27 @@
+name: NEVA Swift
+on:
+  push:
+    branches: [main]
+    paths: ['ios/*.swift', '.github/workflows/swift.yml', 'scripts/native.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          go version
+          sysctl hw.machine
+          xcrun --sdk iphoneos --show-sdk-path
+          cat distribution/NEVA-3-iPhone.ipa.00[123] > NEVA-3-iPhone.ipa
+          shasum -c distribution/NEVA-3-iPhone.sha256
+          unzip -tq NEVA-3-iPhone.ipa
+      - run: |
+          if [ -f scripts/native.sh ]; then bash scripts/native.sh; else go mod download; fi
