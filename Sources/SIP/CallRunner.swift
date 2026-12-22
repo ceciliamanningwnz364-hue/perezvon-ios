@@ -15,7 +15,7 @@ private final class VoskSpeechPair: SpeechRecognizerPair {
     func finishFree() -> String { free.finish() }
 }
 
-public final class SIPWarmPool {
+public final class SIPWarmPool: @unchecked Sendable {
     private let lock = NSLock()
     private var connection: SIPConnection?
     private var config: SIPConfig?

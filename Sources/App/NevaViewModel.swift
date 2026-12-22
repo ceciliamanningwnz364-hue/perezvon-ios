@@ -826,7 +826,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     public func learnExample(topicID: String, phrase: String) {
-        guard let store else { return }
+        guard store != nil else { return }
         let cleaned = phrase.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: " ")
         guard cleaned.count >= 4 else {
             showError("Выделите фразу в расшифровке или введите вопрос (от 4 символов).")

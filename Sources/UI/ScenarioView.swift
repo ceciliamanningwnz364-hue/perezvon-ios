@@ -449,7 +449,9 @@ struct StepListSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(vm.steps.enumerated()), id: \.element.id) { idx, step in
+                ForEach(Array(vm.steps.enumerated()), id: \.element.id) { item in
+                    let idx = item.offset
+                    let step = item.element
                     Button {
                         vm.selectStep(index: idx)
                         isPresented = false

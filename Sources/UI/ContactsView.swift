@@ -442,12 +442,12 @@ struct CallActivitySheet: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(vm.activity.trace.enumerated()), id: \.offset) { idx, line in
-                                Text(line)
+                            ForEach(Array(vm.activity.trace.enumerated()), id: \.offset) { item in
+                                Text(item.element)
                                     .font(.caption.monospaced())
                                     .foregroundColor(.primary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(idx)
+                                    .id(item.offset)
                             }
                         }
                         .padding(12)

@@ -606,8 +606,8 @@ struct ReportsView: View {
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     } else {
-                        ForEach(outcomeList, id: \.key) { k, n in
-                            barRow(title: k, count: n, total: total)
+                        ForEach(outcomeList, id: \.key) { item in
+                            barRow(title: item.key, count: item.value, total: total)
                         }
                     }
                 }
@@ -620,8 +620,8 @@ struct ReportsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Возражения и вопросы")
                             .font(.headline)
-                        ForEach(topicStats, id: \.0) { title, n in
-                            barRow(title: title, count: n, total: total)
+                        ForEach(topicStats, id: \.0) { item in
+                            barRow(title: item.0, count: item.1, total: total)
                         }
                     }
                     .padding(14)

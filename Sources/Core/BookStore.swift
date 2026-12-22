@@ -86,7 +86,7 @@ public func tempoPCM(_ raw: Data, percent: Int) -> Data {
 
 // MARK: - BookStore (book.go + prompts.go + clone.go)
 
-public final class BookStore {
+public final class BookStore: @unchecked Sendable {
     public let dataDir: URL
     public let bundleDir: URL
     public var book: Book

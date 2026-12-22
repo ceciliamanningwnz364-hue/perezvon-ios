@@ -16,6 +16,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache downloaded models and frameworks
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/vosk.zip
+            build/ort.zip
+            build/ru.zip
+            build/resources/vocab.txt
+            build/resources/model.onnx
+            build/resources/converter.onnx
+            build/resources/ref_encoder.onnx
+          key: neva-ios-assets-v1
+
       - name: Show Xcode & Swift toolchain
         run: |
           xcodebuild -version
@@ -29,8 +42,11 @@ jobs:
           rc=$?
           cat build.log
           if [ $rc -ne 0 ]; then
-            msg=$(tail -n 80 build.log | python3 -c "import sys; s=sys.stdin.read(); print(s.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))")
-            echo "::error title=Build failed::${msg}"
+            {
+              grep -E "error:|ld:|undefined|fatal:" build.log | head -n 40
+              echo "--- TAIL ---"
+              tail -n 25 build.log
+            } | python3 -c "import sys; s=sys.stdin.read()[:3800]; print('::error title=Build failed::' + s.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))"
             exit $rc
           fi
 
