@@ -5,10 +5,10 @@ on:
     paths: ['ios/*.swift', '.github/workflows/swift.yml', 'scripts/native.sh']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -24,4 +24,9 @@ jobs:
           shasum -c distribution/NEVA-3-iPhone.sha256
           unzip -tq NEVA-3-iPhone.ipa
       - run: |
-          if [ -f scripts/native.sh ]; then bash scripts/native.sh; else go mod download; fi
+          if [ -f scripts/native.sh ]; then bash scripts/native.sh; else xcrun --sdk iphoneos swiftc -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.4 -swift-version 5 -parse-as-library -import-objc-header ios/Native.h -typecheck ios/Engine.swift; fi
+      - if: hashFiles('ios/Neva.swift') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v3.1.0 build/NEVA-Swift.ipa --target "$GITHUB_SHA" --title "НЕВА 3.1 · SwiftUI" --notes "Нативные экраны SwiftUI, без WebView. Для самостоятельной подписи, iOS 16.4 и новее. Тест на реальном iPhone не проводился."
