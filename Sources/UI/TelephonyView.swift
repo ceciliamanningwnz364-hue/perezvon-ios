@@ -180,11 +180,13 @@ struct TelephonyView: View {
                         Text("Vosk потоковый VAD (15M)")
                         Spacer()
                         StatusBadge(
-                            vm.modelStatus == "Готово" ? "Готов" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : "Ошибка"),
+                            vm.modelStatus == "Готово" ? "Готов" : (vm.modelStatus == "Загрузка" ? "Загрузка…" : (vm.modelStatus == "Не загружено" ? "Выкл." : "Ошибка")),
                             color: vm.modelStatus == "Готово" ? NevaTheme.accent : (vm.modelStatus == "Загрузка" ? NevaTheme.gold : NevaTheme.danger)
                         )
                     }
-                    if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
+                    if vm.modelStatus == "Не загружено" {
+                        Button("Включить базовое распознавание") { vm.startVoskLoad() }
+                    } else if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" {
                         Button("Повторить загрузку модели") { vm.startVoskLoad() }
                     }
                 }

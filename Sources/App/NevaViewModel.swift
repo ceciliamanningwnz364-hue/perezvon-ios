@@ -36,7 +36,8 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published public var lengths: [String: Double] = [:]
     @Published public var branches: [String: [String: String]] = [:]
 
-    @Published public var modelStatus: String = "Загрузка"
+    @Published public var modelStatus: String = "Не загружено"
+    @Published private(set) var advancedStarted = false
     @Published public var brainStatus: Int = 0 // 0=idle, 1=loading, 2=ready, -1=failed
     @Published public var llmStatus: Int = 0   // 494M Vikhr-Qwen-2.5 LLM
     @Published public var gigaAMStatus: Int = 0 // 240M Sber GigaAM-v3 ASR
@@ -180,32 +181,35 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
 
             refreshSnapshot()
             loadWaveformForSelectedStep()
-            startVoskLoad()
-
-            // Boot NEVA 6.0 Ultra on-device neural engines on the shared serial queue
-            LocalSalesLLM.shared.start(bundleDir: bundleDir) { [weak self] st in
-                Task { @MainActor in self?.llmStatus = st }
-            }
-            GigaAMRecognizer.shared.start(bundleDir: bundleDir) { [weak self] st in
-                Task { @MainActor in self?.gigaAMStatus = st }
-            }
-            let initVoice = s.speaker() == "clone" ? s.book.cloneBaseVoice : s.speaker()
-            NeuralRussianTTS.shared.configure(bundleDir: bundleDir, initialVoice: initVoice) { [weak self] st in
-                Task { @MainActor in self?.neuralTTSStatus = st }
-            }
-            AppleSpeechEngine.shared.requestAuthorizationIfNeeded { [weak self] _ in
-                Task { @MainActor in
-                    self?.appleSpeechAvailable = AppleSpeechEngine.shared.isOnDeviceAvailable
-                }
-            }
-            SemanticBrain.shared.start(bundleDir: bundleDir) { [weak self] st in
-                Task { @MainActor in self?.brainStatus = st }
-            }
             if simMessages.isEmpty {
                 resetSimulator(playAudio: false)
             }
         } catch {
             self.startupError = error.localizedDescription
+        }
+    }
+
+    public func startAdvancedModels() {
+        guard let s = store, !advancedStarted else { return }
+        advancedStarted = true
+        if modelStatus == "Не загружено" { startVoskLoad() }
+        LocalSalesLLM.shared.start(bundleDir: bundleDir) { [weak self] st in
+            Task { @MainActor in self?.llmStatus = st }
+        }
+        GigaAMRecognizer.shared.start(bundleDir: bundleDir) { [weak self] st in
+            Task { @MainActor in self?.gigaAMStatus = st }
+        }
+        let initVoice = s.speaker() == "clone" ? s.book.cloneBaseVoice : s.speaker()
+        NeuralRussianTTS.shared.configure(bundleDir: bundleDir, initialVoice: initVoice) { [weak self] st in
+            Task { @MainActor in self?.neuralTTSStatus = st }
+        }
+        AppleSpeechEngine.shared.requestAuthorizationIfNeeded { [weak self] _ in
+            Task { @MainActor in
+                self?.appleSpeechAvailable = AppleSpeechEngine.shared.isOnDeviceAvailable
+            }
+        }
+        SemanticBrain.shared.start(bundleDir: bundleDir) { [weak self] st in
+            Task { @MainActor in self?.brainStatus = st }
         }
     }
 
@@ -219,7 +223,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     public func startVoskLoad() {
-        if modelStatus == "Готово" { return }
+        if modelStatus == "Готово" || modelStatus == "Загрузка" { return }
         modelStatus = "Загрузка"
         let bDir = bundleDir
         modelStartupQueue.async {

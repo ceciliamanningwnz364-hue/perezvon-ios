@@ -96,7 +96,20 @@ struct ScenarioView: View {
 
     @ViewBuilder
     private var statusBar: some View {
-        if vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" && vm.gigaAMStatus != 2 {
+        if !vm.advancedStarted {
+            VStack(spacing: 10) {
+                if vm.modelStatus == "Не загружено" {
+                    Button("Включить базовое распознавание") { vm.startVoskLoad() }
+                }
+                Button("Включить полный ИИ") { vm.startAdvancedModels() }
+                    .buttonStyle(.borderedProminent)
+                Text("Для экономии памяти модели запускаются вручную.")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+            .disabled(vm.store == nil)
+        }
+        if vm.modelStatus != "Не загружено" && vm.modelStatus != "Готово" && vm.modelStatus != "Загрузка" && vm.gigaAMStatus != 2 {
             HStack {
                 Text(vm.modelStatus)
                     .font(.footnote)

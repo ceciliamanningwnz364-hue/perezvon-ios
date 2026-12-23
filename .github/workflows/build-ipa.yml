@@ -2,11 +2,11 @@ name: Build NEVA iOS IPA (Swift)
 
 on:
   push:
-    branches: [main, swift-native]
+    branches: [fix-crash]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   synth-voices:
@@ -120,18 +120,3 @@ jobs:
             build/NEVA-Swift-iPhone.ipa
             build/NEVA-Swift-iPhone.sha256
           retention-days: 30
-
-      - name: Publish GitHub Release v6.0.0-swift
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v6.0.0-swift"
-          NOTES="НЕВА 6.0 Ultra · Native Swift для iPhone (~795 млн параметров, 100% офлайн). Новое в 6.0 Ultra: 1) Живой диалоговый ИИ Vikhr-Qwen-2.5-0.5B-Instruct (494 млн параметров на llama.cpp) — сам понимает любые, даже неожиданные или «тупые» вопросы, не сливается, не говорит «я ИИ-ассистент», начинает с вашей стартовой речи и сам ведёт сделку к расчёту/КП; 2) Мощное распознавание речи Sber GigaAM-v3 Punct CTC (240 млн параметров, топ-1 для русской телефонной речи); 3) Живой нейросетевой голос Piper VITS INT8 прямо на iPhone (естественная эмоциональная русская речь для всех ответов ИИ + HD-клонирование OpenVoice V2); 4) Обучение в моменте на ваших голосовых сообщениях и звонках (RAG подаёт ваши реальные фразы и приёмы прямо в 494M ИИ); 5) Постоянное сохранение учётной записи SIP в iOS Keychain (больше не сбрасывается). Для iOS 16.4+ (подпись через Sideloadly / AltStore)."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 --clobber
-          else
-            gh release create "$TAG" build/NEVA-Swift-iPhone.ipa build/NEVA-Swift-iPhone.sha256 \
-              --target "$GITHUB_SHA" \
-              --title "НЕВА 6.0 Ultra · 494M LLM + GigaAM 240M (iPhone)" \
-              --notes "$NOTES"
-          fi
