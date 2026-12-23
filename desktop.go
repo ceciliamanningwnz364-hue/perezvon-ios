@@ -68,6 +68,7 @@ var engine struct {
 }
 
 type result struct {
+	Index int
 	Text  string
 	Audio []byte
 	Error string

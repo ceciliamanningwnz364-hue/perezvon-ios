@@ -17,7 +17,14 @@ func TestPCModels(t *testing.T) {
 	if err := initModel(); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"dmitri", "denis", "natasha"} {
+	rul := Rules{Replies: []Reply{{[]string{"сколько стоит установка сигнализации"}, "Сначала уточним объект."}, {[]string{"как быстро приезжает группа"}, "Срок зависит от адреса."}}}
+	if got := rul.match("какая цена монтажа сигнализации"); got != "Сначала уточним объект." {
+		t.Fatal("RuBERT match", got)
+	}
+	if got := rul.match("вы работаете в выходные"); got != "" {
+		t.Fatal("Unrelated response", got)
+	}
+	for _, v := range []string{"dmitri", "denis", "natasha", "roman", "vera"} {
 		b, e := renderSpeech(v, "Добрый день! Подскажите, сколько стоит охрана дома?")
 		if e != nil {
 			t.Fatal(e)

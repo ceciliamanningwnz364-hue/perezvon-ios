@@ -9,6 +9,7 @@ const esc = (s) =>
       ],
   );
 const paths = {
+ answers:"M4 4h16v13H9l-5 4z M8 9h8 M8 13h5",
  personal:"M4 13v-2m4 7V6m4 15V3m4 15V6m4 7v-2",
   routes:
     "M4 3h6v5H4zM14 16h6v5h-6zM14 3h6v5h-6zM10 5.5h4M7 8v7c0 3 2 3.5 4 3.5h3",
@@ -64,6 +65,7 @@ let recording = null,
 const tabs = {
   script: "Сценарий",
  personal:"Мой менеджер",
+  answers:"Свои ответы",
   routes: "Ветки",
   sim: "Тренажёр",
   contacts: "Заявки",
@@ -71,7 +73,7 @@ const tabs = {
   history: "Отчёты",
   sip: "Телефония",
 };
-const names = { natasha: "Наташа", dmitri: "Дмитрий", denis: "Денис" };
+const names = { dmitri:"Дмитрий", roman:"Роман", denis:"Денис", natasha:"Наташа", vera:"Вера" };
 const findStep = (id) => S.Steps.find((s) => s.ID === id);
 let source = "hello";
 function voicePanel(s) {
@@ -158,7 +160,7 @@ click("editText", () => {
     "Озвучить и сохранить",
     async () => {
       const btn = $("ok");
-      btn.textContent = "Создаю три озвучки…";
+      btn.textContent = "Создаю пять озвучек…";
       $("defaultText").disabled = true;
       $("newText").disabled = true;
       try {
@@ -474,7 +476,7 @@ async function load() {
       if(menu[id])el.innerHTML=icon(id)+menu[id]
     }
     $("nav").insertAdjacentHTML("beforeend",'<button id="more">'+icon("routes")+'Ещё</button>')
-    click("more",()=>{modal('<h2>Рабочее место</h2>'+["personal","routes","leads","history"].map(k=>'<button class="moreItem" id="extra-'+k+'">'+icon(k)+tabs[k]+icon("right")+'</button>').join("")+'<button class="border" id="dismiss">Закрыть</button>');click("dismiss",closeBox);for(const k of ["personal","routes","leads","history"])click("extra-"+k,()=>{closeBox();return go(k)})})
+    click("more",()=>{modal('<h2>Рабочее место</h2>'+["personal","answers","routes","leads","history"].map(k=>'<button class="moreItem" id="extra-'+k+'">'+icon(k)+tabs[k]+icon("right")+'</button>').join("")+'<button class="border" id="dismiss">Закрыть</button>');click("dismiss",closeBox);for(const k of ["personal","answers","routes","leads","history"])click("extra-"+k,()=>{closeBox();return go(k)})})
   }
   if (S.Activity.Active && !polling) watch();
 }
@@ -496,6 +498,7 @@ async function go(id) {
   if (id === "routes") routes();
   if (id === "leads") leads();
   if (id === "history") journal();
+  if(id==="answers") listAnswers();
  if(id==="personal") $("topic").innerHTML=S.Steps.filter(x=>x.Group==="Ответ"&&x.Hints).map(x=>`<option value="${x.ID}">${esc(x.Title)}</option>`).join("")
 }
 click("sipBadge", () => go("sip"));
@@ -536,7 +539,7 @@ async function play(raw) {
     buf = ac.createBuffer(1, samples.length, 8000),
     ch = buf.getChannelData(0);
   samples.forEach((v, i) => (ch[i] = v / 32768));
-  src.buffer = buf;src.playbackRate.value=(S.Settings.Speed||100)/100;
+  src.buffer = buf;
   src.connect(ac.destination);
   playing = src;
   src.onended = () => {
@@ -723,10 +726,12 @@ async function editor() {
   draw(null);
   $("duration").textContent = clock(Math.ceil(S.Sizes[id] || 0));
   voicePanel(s);
+  displayTune(S.Delivery);
   if (S.Sizes[id]) {
     const raw = await request("audio?id=" + id, undefined, true);
     if (S.Steps[idx].ID !== id || recording) return;
     clip = raw;
+    $("duration").textContent=clock(Math.ceil(raw.byteLength/16000));
     draw(clip);
     $("play").disabled = false;
   }
@@ -787,7 +792,7 @@ async function reply(text, initial = false) {
       );
     box.insertAdjacentHTML(
       "beforeend",
-      `<div class="bubble"><b>НЕВА · ${esc(s.Title)} ${(live || S.Sizes[s.ID]) ? '<button class="link" title="Воспроизвести">' + icon("play") + "</button>" : ""}</b>${esc(s.Text)}</div>`,
+      `<div class="bubble"><b>НЕВА · ${esc(s.Title)} ${(live?.Audio || S.Sizes[s.ID]) ? '<button class="link" title="Воспроизвести">' + icon("play") + "</button>" : ""}</b>${esc(s.Text)}</div>`,
     );
     ended = !!s.End;
     if (ended)
@@ -801,7 +806,8 @@ async function reply(text, initial = false) {
     document
       .querySelectorAll("#chips button")
       .forEach((b) => (b.disabled = ended));
-    if (live || S.Sizes[s.ID]) {
+    if (live && !live.Audio) toast("Текст найден, но озвучка недоступна. Проверьте длину ответа и голос.");
+    if (live?.Audio || S.Sizes[s.ID]) {
       const btn = box.querySelector(".bubble:last-of-type button");
       const listen = guard(async () => {
         let raw = live ? Uint8Array.from(atob(live.Audio), c => c.charCodeAt(0)).buffer : await request("audio?id=" + s.ID, undefined, true);
@@ -867,22 +873,27 @@ document
 function importer() {
   confirmBox(
     "Импорт заявок",
-    `<p>Выберите файл .xlsx до 8 МБ. На первом листе нужны столбцы «Телефон», «Имя», «Основание». Можно загрузить только номера в столбце A.</p>
- <p>Указывайте источник согласия и дату заявки. Дубли, скрытые строки и номера из стоп-листа будут пропущены.</p>
- <p><button class="link" id="template">${icon("download")}Скачать шаблон</button></p><label>Файл Excel<input type="file" id="xlsx" accept=".xlsx"></label><p class="hint">Повторы по номеру или названию компании пропускаются. В столбце «Сценарий» укажите Бизнес, Магазин или Жильё.</p>`,
+    `<p>Загрузите книгу без пароля или таблицу CSV. НЕВА просмотрит видимые листы и найдёт номера по заголовкам или содержимому.</p>
+    <label>Файл до 32 МБ · до 50 000 строк<input type="file" id="xlsx" accept=".xlsx,.xlsm,.xls,.xlsb,.ods,.csv,.tsv,.txt,.xltx,.xltm"></label>
+    <label>Столбец телефона<input type="number" min="1" max="16384" id="phoneCol" placeholder="Автоматически · A = 1, B = 2, C = 3"></label>
+    <p class="hint">Российские номера можно писать с 8, +7 или без кода. Для других стран укажите + и код страны. Несколько номеров разделите точкой с запятой. Добавочные не набираются.</p>
+    <label class="agree"><input type="checkbox" id="repeatOrg" checked>Разрешить разные номера одной компании</label>
+    <p class="hint">В XLS, XLSB и ODS могут импортироваться скрытые строки. Дубли телефонов и стоп-лист пропускаются. Сохраняйте источник согласия в столбце «Основание».</p>
+    <button class="link" id="template">${icon("download")}Скачать шаблон</button>`,
     "Добавить",
     async () => {
       const file = $("xlsx").files[0];
       if (!file) throw Error("Выберите файл.");
-      if (file.size > 8 * 1024 * 1024) throw Error("Размер файла больше 8 МБ.");
-      const res = await request("excel", file);
+      if (file.size > 32 * 1024 * 1024) throw Error("Размер файла больше 32 МБ.");
+      const query=new URLSearchParams({ext:file.name.slice(file.name.lastIndexOf(".")),col:$("phoneCol").value,repeat:$("repeatOrg").checked?"1":"0"});
+      const res = await request("excel?"+query, file);
       await load();
       $("query").value = "";
       pages = 0;
       $("filter").value = "";
       contacts();
       modal(
-        `<h2>Добавлено заявок · ${res.Added}</h2><p>Дубли — ${res.Duplicates}. В стоп-листе — ${res.Blocked}. Некорректные номера — ${res.Invalid}.</p>${res.Lines ? "<p>Проверьте строки " + res.Lines.join(", ") + "</p>" : ""}<div class="actions"><button id="endImport" class="dark">К заявкам</button></div>`,
+        `<h2>Добавлено заявок · ${res.Added}</h2><p>Дубли — ${res.Duplicates}. В стоп-листе — ${res.Blocked}. Некорректные номера — ${res.Invalid}.</p>${res.Lines ? "<p>Проверьте строки " + res.Errors.map(esc).join(", ") + "</p>" : ""}<div class="actions"><button id="endImport" class="dark">К заявкам</button></div>`,
       );
       click("endImport", closeBox);
     },
@@ -1208,3 +1219,72 @@ click("learn",async()=>{
 click("tempo",async()=>{
  await act("settings",{Settings:{...S.Settings,Speed:recommendedRate}});await load();fillSettings();toast("Темп применён")
 })
+
+const presets={natural:[100,0,100,100],warm:[97,1,118,100],calm:[91,-1,134,92],assured:[99,-2,111,108],bright:[111,2,85,105]};
+const controls=[["Speed","Темп",85,120,"%"],["Pitch","Высота тона",-4,4," полут."],["Pause","Паузы",60,165,"%"],["Volume","Громкость",50,140,"%"]];
+$("knobs").innerHTML=controls.map(([k,label,min,max])=>`<label><span>${label}<output id="out${k}"></output></span><input type="range" min="${min}" max="${max}" id="v${k}"></label>`).join("");
+function displayTune(d){
+  $("mood").value=presets[d.Style]?.every((v,i)=>d[controls[i][0]]===v)?d.Style:"custom";
+  for(const [k,,, ,unit] of controls){
+    $("v"+k).value=d[k];$("out"+k).textContent=d[k]+unit;
+  }
+}
+function tuning(){
+  const d={Style:$("mood").value};
+  for(const [k] of controls)d[k]=+$("v"+k).value;
+  return d;
+}
+$("mood").onchange=()=>{
+  const Style=$("mood").value;
+  if(!presets[Style])return;
+  const [Speed,Pitch,Pause,Volume]=presets[Style];
+  displayTune({Style,Speed,Pitch,Pause,Volume});
+};
+for(const [k] of controls)$("v"+k).oninput=()=>displayTune(tuning());
+click("hearTune",async()=>{
+  await sound();
+  await play(await request("preview?id="+S.Steps[idx].ID,JSON.stringify(tuning()),true));
+});
+click("applyTune",async()=>{
+  await act("delivery",{Delivery:tuning()});await load();fillSettings();
+  $("messages").replaceChildren();await editor();toast("Настройки голоса сохранены.");
+});
+let editing=-1;
+function editAnswer(i){
+  editing=i;
+  const row=S.Replies?.[i];
+  $("replyTitle").textContent=row?"Редактирование ответа":"Новый ответ";
+  $("questions").value=row?.Questions.join("\n")||"";
+  $("approved").value=row?.Answer||"";
+  $("questions").focus();
+}
+function listAnswers(){
+  const rows=S.Replies||[];
+  $("replyCount").textContent="Библиотека · "+rows.length;
+  $("replyList").innerHTML=rows.map((r,i)=>`<article><b>${esc(r.Questions[0])}</b><p>${esc(r.Answer)}</p><div class="actions"><button class="link" id="change${i}">Изменить</button><button id="remove${i}" class="link">Удалить</button></div></article>`).join("")||"<p>Здесь появятся сохранённые ответы.</p>";
+  rows.forEach((r,i)=>{
+    click("change"+i,()=>editAnswer(i));
+    click("remove"+i,()=>confirmBox("Удалить ответ?","<p>"+esc(r.Answer)+"</p>","Удалить",async()=>{
+      await act("replies",{Replies:rows.filter((_,k)=>k!==i)});
+      closeBox();await load();editAnswer(-1);listAnswers();
+    }));
+  });
+}
+click("newAnswer",()=>editAnswer(-1));
+click("saveAnswer",async()=>{
+  const Questions=$("questions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),Answer=$("approved").value.trim();
+  const Replies=[...(S.Replies||[])];
+  Replies[editing<0?Replies.length:editing]={Questions,Answer};
+  await act("replies",{Replies});await load();editAnswer(-1);listAnswers();
+  toast("Ответ сохранён для тренажёра и звонков.");
+});
+click("hearAnswer",async()=>{
+  await sound();
+  await play(await request("say",JSON.stringify($("approved").value),true));
+});
+click("tryMatch",async()=>{
+  const Text=$("tryPhrase").value.trim();
+  if(!Text)throw Error("Введите фразу клиента.");
+  const found=await act("tryReply",{Text});
+  $("matchResult").textContent=found||"Нет уверенного совпадения. Добавьте пример или включите ИИ.";
+});

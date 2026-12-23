@@ -20,7 +20,7 @@ import (
 //
 //go:embed voices/*/*.pcm
 var prompts embed.FS
-var speakers = map[string]string{"clone": "Мой голос", "natasha": "Наташа", "denis": "Денис", "dmitri": "Дмитрий"}
+var speakers = map[string]string{"roman": "Роман", "vera": "Вера", "clone": "Мой голос", "natasha": "Наташа", "denis": "Денис", "dmitri": "Дмитрий"}
 
 func (b *Book) speaker() string {
 	if speakers[b.Voice] == "" || b.Voice == "clone" && b.cloneFolder() == "" {
@@ -33,6 +33,9 @@ func (b *Book) script() []Step {
 	for i, s := range ss {
 		if b.speaker() != "dmitri" && b.speaker() != "clone" {
 			ss[i].Text = strings.ReplaceAll(s.Text, "Я Дмитрий, голосовой ИИ", "Я голосовой помощник")
+		}
+		if s.ID == "hello" && b.speaker() != "clone" && b.speaker() != "dmitri" && b.speaker() != "roman" {
+			ss[i].Text = strings.ReplaceAll(ss[i].Text, "Меня зовут Дмитрий, я", "Я")
 		}
 		if text := b.Texts[s.ID]; text != "" {
 			ss[i].Text = text
@@ -106,7 +109,7 @@ func (b *Book) changeText(id, text string) error {
 		text = ""
 	}
 	if text != "" {
-		for _, v := range []string{"natasha", "denis", "dmitri"} {
+		for _, v := range []string{"natasha", "denis", "dmitri", "roman", "vera"} {
 			path := cacheName(v, text)
 			if f, e := os.Stat(path); e == nil && f.Size() >= 4000 && f.Size() <= 480000 && f.Size()%2 == 0 {
 				continue
@@ -175,20 +178,4 @@ func telephonePCM(src []byte) ([]byte, error) {
 		binary.LittleEndian.PutUint16(out[2*i:], uint16(int16(math.Round(x*gain))))
 	}
 	return out, nil
-}
-
-func tempoPCM(raw []byte, percent int) []byte {
-	if percent == 100 || percent < 90 || percent > 110 {
-		return raw
-	}
-	n := len(raw) / 2
-	out := make([]byte, n*100/percent*2)
-	for i := 0; i < len(out)/2; i++ {
-		j := i * percent / 100
-		frac := i * percent % 100
-		a := int(int16(binary.LittleEndian.Uint16(raw[j*2:])))
-		b := int(int16(binary.LittleEndian.Uint16(raw[min(j+1, n-1)*2:])))
-		binary.LittleEndian.PutUint16(out[2*i:], uint16((a*(100-frac)+b*frac)/100))
-	}
-	return out
 }

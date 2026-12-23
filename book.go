@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+
 	"os"
 	"path/filepath"
-	"regexp"
+
 	"sort"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -29,6 +29,8 @@ type Entry struct {
 	Path     []string
 }
 type Book struct {
+	Delivery Delivery
+	Replies  []Reply
 	Clone    string
 	Settings Settings
 	Voice    string
@@ -110,22 +112,6 @@ func (b *Book) find(p string) *Person {
 	return nil
 }
 
-var phoneRE = regexp.MustCompile(`^[3489][0-9]{9}$`)
-
-func phone(raw string) string {
-	p := strings.NewReplacer(" ", "", "-", "", "–", "", "‑", "", "—", "", "(", "", ")", "", "\u00a0", "", "\u202f", "").Replace(strings.TrimSpace(raw))
-	if strings.HasPrefix(p, "+") && (!strings.HasPrefix(p, "+7") || len(p) != 12) {
-		return ""
-	}
-	p = strings.TrimPrefix(p, "+")
-	if len(p) == 11 && (p[0] == '7' || p[0] == '8') {
-		p = p[1:]
-	}
-	if phoneRE.MatchString(p) {
-		return "7" + p
-	}
-	return ""
-}
 func short(s string, n int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
 	return string(r[:min(len(r), n)])
@@ -134,114 +120,7 @@ func short(s string, n int) string {
 type ImportResult struct {
 	Added, Duplicates, Blocked, Invalid int
 	Lines                               []int
-}
-
-func (b *Book) importExcel(src io.Reader) (res ImportResult, err error) {
-	f, e := excelize.OpenReader(src, excelize.Options{RawCellValue: true, UnzipSizeLimit: 48 << 20, UnzipXMLSizeLimit: 8 << 20})
-	if e != nil {
-		return res, errors.New("Нужна книга .xlsx без пароля, не более 8 МБ.")
-	}
-	defer f.Close()
-	rows, e := f.Rows(f.GetSheetName(0))
-	if e != nil {
-		return res, errors.New("Не найден первый лист Excel.")
-	}
-	defer rows.Close()
-	companies := map[string]bool{}
-	seen := map[string]bool{}
-	for _, p := range b.People {
-		seen[p.Phone] = true
-		if k := company(p.Company); k != "" {
-			companies[k] = true
-		}
-	}
-	var add []Person
-	org, city, script := -1, -1, -1
-	tel, name, basis := 0, -1, -1
-	for line := 1; rows.Next(); line++ {
-		if line > 10000 {
-			return res, errors.New("На первом листе больше 10 000 строк. Уберите пустые строки или разделите файл.")
-		}
-		vals, e := rows.Columns(excelize.Options{RawCellValue: true})
-		if e != nil {
-			return res, errors.New("Ошибка чтения строки Excel.")
-		}
-		if len(vals) == 0 || rows.GetRowOpts().Hidden {
-			continue
-		}
-		if line == 1 {
-			header := false
-			for i, v := range vals {
-				switch norm(v) {
-				case "номер", "номер телефона", "телефон", "phone", "тел", "мобильный телефон":
-					tel = i
-					header = true
-				case "компания", "название компании", "организация":
-					org = i
-				case "город", "регион":
-					city = i
-				case "сценарий", "скрипт":
-					script = i
-				case "имя", "фио", "клиент", "name":
-					name = i
-				case "основание", "согласие", "источник", "заявка", "источник согласия":
-					basis = i
-				}
-			}
-			if header {
-				continue
-			}
-		}
-		field := func(i int) string {
-			if i < 0 || i >= len(vals) {
-				return ""
-			}
-			return strings.TrimSpace(vals[i])
-		}
-		raw := field(tel)
-		if raw == "" {
-			continue
-		}
-		if strings.ContainsAny(raw, "Ee") {
-			if x, e := strconv.ParseFloat(raw, 64); e == nil {
-				raw = strconv.FormatFloat(x, 'f', -1, 64)
-			}
-		}
-		n := phone(raw)
-		switch {
-		case n == "":
-			res.Invalid++
-			if len(res.Lines) < 12 {
-				res.Lines = append(res.Lines, line)
-			}
-		case b.Excluded[n]:
-			res.Blocked++
-		case seen[n] || companies[company(field(org))]:
-			res.Duplicates++
-		default:
-			seen[n] = true
-			if k := company(field(org)); k != "" {
-				companies[k] = true
-			}
-			add = append(add, Person{Company: short(field(org), 100), City: short(field(city), 80), Script: scriptID(field(script)), Phone: n, Name: short(field(name), 100), Basis: short(field(basis), 250), Status: "Новая"})
-		}
-	}
-	if rows.Error() != nil {
-		return res, errors.New("Не удалось дочитать лист Excel.")
-	}
-	if len(b.People)+len(add) > b.settings().Limit {
-		return res, errors.New("Превышен лимит контактов. Измените его в разделе «Телефония».")
-	}
-	res.Added = len(add)
-	if res.Added == 0 && res.Invalid+res.Duplicates+res.Blocked == 0 {
-		return res, errors.New("Нет номеров. Укажите столбец «Телефон» или поместите номера в столбец A.")
-	}
-	original := b.People
-	b.People = append(b.People, add...)
-	if err = b.save(); err != nil {
-		b.People = original
-	}
-	return res, err
+	Errors                              []string
 }
 
 func (b *Book) workbook(template bool) ([]byte, error) {

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ type App struct {
 	exit     chan struct{}
 }
 type command struct {
+	Delivery                                      Delivery
+	Replies                                       []Reply
 	Settings                                      Settings
 	Action, Phone, Basis, ID, Words, Text, Target string
 	Handled, IntroOnly                            bool
@@ -145,7 +148,7 @@ func (a *App) handler(addr, token string) http.Handler {
 			http.Error(w, "Откройте ссылку из окна программы.", 403)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, fileLimit)
 		a.Lock()
 		defer a.Unlock()
 		value, e := a.api(w, r)
@@ -167,7 +170,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if a.model == "Готово" && brain.Load() < 0 {
 			a.model = "Модуль ИИ остановлен."
 		}
-		return map[string]any{"Brain": brain.Load(), "Cloned": a.book.cloneFolder() != "", "Settings": a.book.settings(), "Steps": a.book.script(), "Defaults": scenario, "Voice": a.book.speaker(), "Own": a.book.Own, "Branches": a.book.rules().branches(), "People": a.book.People, "Journal": a.book.Journal, "Extra": a.book.Extra, "Blocked": len(a.book.Excluded), "Sizes": a.book.lengths(), "Model": a.model, "Activity": a.status()}, nil
+		return map[string]any{"Delivery": a.book.delivery(), "Replies": a.book.Replies, "Brain": brain.Load(), "Cloned": a.book.cloneFolder() != "", "Settings": a.book.settings(), "Steps": a.book.script(), "Defaults": scenario, "Voice": a.book.speaker(), "Own": a.book.Own, "Branches": a.book.rules().branches(), "People": a.book.People, "Journal": a.book.Journal, "Extra": a.book.Extra, "Blocked": len(a.book.Excluded), "Sizes": a.book.lengths(), "Model": a.model, "Activity": a.status()}, nil
 	case "GET /activity":
 		return a.status(), nil
 	case "GET /template", "GET /report", "GET /leads":
@@ -184,16 +187,37 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 		w.Write(b)
 		return nil, nil
-	case "GET /audio":
+	case "GET /audio", "POST /preview":
+		delivery := a.book.delivery()
+		if r.Method == "POST" {
+			if json.NewDecoder(r.Body).Decode(&delivery) != nil || !delivery.valid() {
+				return nil, errors.New("Проверьте настройки голоса.")
+			}
+		}
 		if step(id).ID != "" {
 			data, e := a.book.clip(id)
 			if e == nil {
 				w.Header().Set("Content-Type", "application/octet-stream")
-				w.Write(data)
+				w.Write(delivery.apply(data))
 				return nil, nil
 			}
 		}
 		return nil, errors.New("Запись не найдена.")
+	case "POST /say":
+		if active {
+			return nil, busy
+		}
+		var text string
+		if json.NewDecoder(r.Body).Decode(&text) != nil || len([]rune(text)) > 400 || norm(text) == "" {
+			return nil, errors.New("Введите ответ до 400 знаков.")
+		}
+		pcm, e := approvedAudio(a.book.speaker(), text)
+		if e != nil {
+			return nil, e
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(a.book.delivery().apply(pcm))
+		return nil, nil
 	case "POST /clone":
 		if active {
 			return nil, busy
@@ -210,7 +234,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if active {
 			return nil, busy
 		}
-		return a.book.importExcel(r.Body)
+		q := r.URL.Query()
+		col, _ := strconv.Atoi(q.Get("col"))
+		return a.book.importContacts(r.Body, importOptions{strings.ToLower(q.Get("ext")), col, q.Get("repeat") == "1"})
 	case "POST /audio", "POST /listen", "POST /analyze":
 		if active {
 			return nil, busy
@@ -269,7 +295,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		return true, a.book.save()
 	case "POST /action":
 		var cmd command
-		if json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&cmd) != nil {
+		if json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&cmd) != nil {
 			return nil, errors.New("Некорректная команда.")
 		}
 		return a.act(cmd)
@@ -312,9 +338,32 @@ func (a *App) act(c command) (any, error) {
 			return nil, e
 		}
 		return true, nil
+	case "tryReply":
+		r := a.book.rules()
+		_, step := r.next(Flow{Last: "hello"}, c.Text)
+		if step.End != "" || step.ID == "later" || step.ID == "closing" {
+			return "Сценарий · " + step.Title, nil
+		}
+		return r.match(c.Text), nil
+	case "replies":
+		return true, a.book.saveReplies(c.Replies)
+	case "delivery":
+		if !c.Delivery.valid() {
+			return nil, errors.New("Недопустимые параметры голоса.")
+		}
+		old, settings := a.book.Delivery, a.book.Settings
+		a.book.Delivery = c.Delivery
+		a.book.Settings = a.book.settings()
+		a.book.Settings.Speed = c.Delivery.Speed
+		if e := a.book.save(); e != nil {
+			a.book.Delivery = old
+			a.book.Settings = settings
+			return nil, e
+		}
+		return true, nil
 	case "settings":
 		x := c.Settings
-		if x.Speed < 90 || x.Speed > 110 || x.Delay < 150 || x.Delay > 3000 || x.Next < 0 || x.Next > 300 || x.Limit < 1 || x.Limit > 5000 || x.Style < 0 || x.Style > 2 {
+		if x.Speed < 85 || x.Speed > 120 || x.Delay < 150 || x.Delay > 3000 || x.Next < 0 || x.Next > 300 || x.Limit < 1 || x.Limit > 50000 || x.Style < 0 || x.Style > 2 {
 			return nil, errors.New("Проверьте значения настроек.")
 		}
 		old := a.book.Settings
@@ -363,6 +412,15 @@ func (a *App) act(c command) (any, error) {
 		if speakers[c.ID] == "" {
 			return nil, errors.New("Выберите голос из списка.")
 		}
+		if c.ID != "clone" {
+			for _, text := range a.book.Texts {
+				if text != "" {
+					if _, e := approvedAudio(c.ID, text); e != nil {
+						return nil, e
+					}
+				}
+			}
+		}
 		old := a.book.Voice
 		a.book.Voice = c.ID
 		if e := a.book.save(); e != nil {
@@ -393,7 +451,10 @@ func (a *App) act(c command) (any, error) {
 		a.book.Extra[c.ID] = strings.TrimSpace(c.Words)
 		return true, a.book.save()
 	case "simulate":
-		f, s := a.book.rules().next(c.Flow, c.Text)
+		f, s, live := a.book.rules().respond(c.Flow, c.Text)
+		if live != nil {
+			return map[string]any{"Flow": f, "Step": s, "Live": live}, nil
+		}
 		for _, v := range a.book.script() {
 			if v.ID == s.ID {
 				s = v
@@ -405,11 +466,6 @@ func (a *App) act(c command) (any, error) {
 					s.Text = v.Text + " " + s.Text
 				}
 			}
-		}
-		live := liveReply(c.Text, s, f, a.book.speaker())
-		if live != nil {
-			s.Text = live.Text
-			s.Title = "Ответ ИИ"
 		}
 		return map[string]any{"Flow": f, "Step": s, "Live": live}, nil
 	case "clear":
@@ -458,7 +514,7 @@ func (a *App) act(c command) (any, error) {
 			if e != nil {
 				return nil, errors.New("Нет звука для проверки линии.")
 			}
-			clips["hello"] = clip
+			clips["hello"] = a.book.delivery().apply(clip)
 		} else if c.Action != "check" {
 			for _, s := range scenario {
 				if s.ID == "line" {
@@ -469,7 +525,7 @@ func (a *App) act(c command) (any, error) {
 
 					return nil, fmt.Errorf("Откройте «%s» и восстановите исходную озвучку.", s.Title)
 				}
-				clips[s.ID] = tempoPCM(b, a.book.settings().Speed)
+				clips[s.ID] = a.book.delivery().apply(b)
 			}
 		}
 		if c.Action == "call" {

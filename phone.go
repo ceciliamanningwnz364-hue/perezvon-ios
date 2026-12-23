@@ -183,7 +183,7 @@ func (l *link) call(ctx context.Context, number string, clips map[string][]byte,
 		return outcome{Status: "Ошибка", Detail: "Недоступен порт для звука."}
 	}
 	defer sock.Close()
-	req := sip.NewRequest(sip.INVITE, l.uri(l.cfg.Prefix+number[1:]))
+	req := sip.NewRequest(sip.INVITE, l.uri(dialNumber(number, l.cfg.Prefix)))
 	req.SetDestination(l.dest)
 	req.SetBody(offer(l.ip.String(), sock.LocalAddr().(*net.UDPAddr).Port))
 	req.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))

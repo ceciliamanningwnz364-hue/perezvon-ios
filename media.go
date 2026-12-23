@@ -162,7 +162,7 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		data := clips[st.ID]
 		if live != nil {
 			data = live.Audio
-			st.Title = "Ответ ИИ"
+
 		}
 		if f.Part != "" {
 			event("Говорит бот", step(f.Part).Title)
@@ -222,8 +222,10 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		if strings.Contains(text, "автоответчик") || strings.Contains(text, "после сигнала") || strings.Contains(text, "голосовой помощник") || strings.Contains(text, "абонент недоступен") {
 			return outcome{Status: "Возможен автоответчик"}
 		}
-		f, st = rules.next(f, text)
-		live = liveReply(text, st, f, rules.Voice)
+		f, st, live = rules.respond(f, text)
+		if live != nil && len(live.Audio) == 0 {
+			return outcome{Status: "Ошибка", Detail: "Не удалось озвучить подготовленный ответ. Сократите текст или проверьте модель."}
+		}
 	}
 }
 func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte, extra map[string]string, delay int) (string, bool, error) {

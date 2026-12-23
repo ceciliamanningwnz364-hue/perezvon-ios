@@ -1,4 +1,4 @@
-name: NEVA 6.0 Windows x64
+name: NEVA 6.1 Windows x64
 on:
   push:
     branches: [windows-neva]
@@ -27,9 +27,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: build/cache
-          key: neva-pc-models-1
+          key: neva-pc-models-2
       - run: go test -v ./...
       - run: go build -trimpath -ldflags="-s -w" -o build/NEVA/NEVA.exe .
+      - run: python -m pip install onnx==1.17.0 numpy==1.26.4
       - run: python pc/package.py
       - name: Test local inference on Windows
         run: |
@@ -37,7 +38,7 @@ jobs:
           go test -run TestPCModels -v -count=1
       - uses: actions/upload-artifact@v4
         with:
-          name: NEVA-6.0-Windows-x64
+          name: NEVA-6.1-Windows-x64
           path: build/NEVA/
           compression-level: 1
           retention-days: 30
