@@ -19,7 +19,16 @@ import (
 	"time"
 )
 
+const accountPath = "data/sip.bin"
+
 func desktop() {
+	release, e := lockDesktop()
+	if e != nil {
+		fmt.Println("НЕВА уже открыта или недоступна:", e)
+		time.Sleep(5 * time.Second)
+		return
+	}
+	defer release()
 	path, err := os.Executable()
 	if err != nil {
 		panic(err)

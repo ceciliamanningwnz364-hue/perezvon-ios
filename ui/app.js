@@ -224,7 +224,7 @@ function routes() {
     S.Steps.filter(
       (t) =>
         t.ID !== source &&
-        (["object","offer","price","other","later","finish","ask","askmore","quote","budget","think","unknown","choice"].includes(t.ID) ||
+        (["object","offer","price","other","later","finish","ask","askmore","quote","budget","think","unknown","choice","messenger", "lpr_gatekeeper", "hold_soft", "hold_value", "hold_audit", "hold_last", "price_roi", "price_promo", "other_switch", "other_backup", "think_real", "think_kp", "later_short"].includes(t.ID) ||
           (t.ID === "lead" &&
             k === "yes" &&
             ["ask","askmore","quote","budget"].includes(source))),
@@ -504,7 +504,7 @@ click("backScript", () => go("script"));
 click("leave", () =>
   confirmBox(
     "Выйти из программы?",
-    "<p>Записи и заявки сохранятся на ПК. Подключение SIP и пароль будут удалены из этой сессии.</p>",
+    "<p>Записи и заявки сохранятся на ПК. SIP отключится. Сохранённые реквизиты останутся в вашей учётной записи Windows.</p>",
     "Выйти",
     async () => {
       await act("exit");
@@ -1013,6 +1013,16 @@ async function start(kind, params = {}) {
   await act(kind, { Config: config(), ...params });
   await watch();
 }
+click("saveAccount",async()=>{
+  await act("saveAccount",{Config:config()});
+  toast("Данные SIP сохранены в Windows");
+});
+click("forgetAccount",async()=>{
+  await act("forgetAccount");
+  for(const id of ["login","server","pwd"]) $(id).value="";
+  badge(false);
+  toast("Сохранённые данные SIP удалены");
+});
 click("check", () => start("check"));
 function callBox(p) {
   const test = !p,
@@ -1113,6 +1123,10 @@ async function watch() {
 guard(async () => {
   await load();
   await go("script");
+  const saved=await act("getAccount");
+  if(saved.Login) {
+    for(const [id,k] of Object.entries({server:"Server",login:"Login",pwd:"Password",port:"Port",timeout:"Timeout",prefix:"Prefix"})) $(id).value=saved[k];
+  }
 })();
 
 function fillSettings(){

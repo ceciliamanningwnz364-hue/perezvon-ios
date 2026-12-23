@@ -300,6 +300,18 @@ func (a *App) act(c command) (any, error) {
 	n := phone(c.Phone)
 	person := a.book.find(n)
 	switch c.Action {
+	case "getAccount":
+		return savedAccount(), nil
+	case "saveAccount":
+		if e := c.Config.validate(); e != nil {
+			return nil, e
+		}
+		return true, storeAccount(c.Config)
+	case "forgetAccount":
+		if e := os.Remove(accountPath); e != nil && !os.IsNotExist(e) {
+			return nil, e
+		}
+		return true, nil
 	case "settings":
 		x := c.Settings
 		if x.Speed < 90 || x.Speed > 110 || x.Delay < 150 || x.Delay > 3000 || x.Next < 0 || x.Next > 300 || x.Limit < 1 || x.Limit > 5000 || x.Style < 0 || x.Style > 2 {

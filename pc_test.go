@@ -55,3 +55,16 @@ func TestPCModels(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestPCDialogue(t *testing.T) {
+	for input, want := range map[string]string{"нужен скуд": "skud", "ктс и ос": "kts_os", "нужна пожарная сигнализация": "ops_fire"} {
+		flow, _ := next(Flow{Last: "hello"}, input, nil)
+		if flow.Part != want {
+			t.Error(input, flow)
+		}
+	}
+	_, stop := next(Flow{Last: "hello"}, "не звоните мне по поводу ктс", nil)
+	if stop.ID != "block" {
+		t.Fatal(stop)
+	}
+}

@@ -54,6 +54,16 @@ func topic(input string, examples map[string]string) string {
 
 func service(has func(...string) bool) string {
 	switch {
+	case has("ктс и ос", "ктс ос", "кнопка и сигнализация", "сигнализация и кнопка"):
+		return "kts_os"
+	case has("ктс", "тревожная кнопка", "тревожку"):
+		return "kts_only"
+	case has("пожарн", "опс ", "дымов"):
+		return "ops_fire"
+	case has("скуд", "контроль доступа", "турникет", "домофон"):
+		return "skud"
+	case has("охранная сигнализация", "охранную сигнализацию", " ос "):
+		return "os_only"
 	case has("кто вы", "кто это", "кто звон", "вы робот", "ты робот", "что за компан", "вы человек"):
 		return "identity"
 	case has("выезд", "приед", "приез", "прибы", "добере", "реагир", "группа", "экипаж"):
