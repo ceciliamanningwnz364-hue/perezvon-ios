@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import sys
 import traceback
+# Embeddable Python on Windows excludes the script directory from sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 channel = os.fdopen(os.dup(1), "wb")
 os.dup2(2, 1)
