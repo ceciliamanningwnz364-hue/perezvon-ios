@@ -34,8 +34,11 @@ func (b *Book) script() []Step {
 		if b.speaker() != "dmitri" && b.speaker() != "clone" {
 			ss[i].Text = strings.ReplaceAll(s.Text, "Я Дмитрий, голосовой ИИ", "Я голосовой помощник")
 		}
-		if s.ID == "hello" && b.speaker() != "clone" && b.speaker() != "dmitri" && b.speaker() != "roman" {
+		if (s.ID == "director" || s.ID == "hello") && b.speaker() != "clone" && b.speaker() != "dmitri" && b.speaker() != "roman" {
 			ss[i].Text = strings.ReplaceAll(ss[i].Text, "Меня зовут Дмитрий, я", "Я")
+		}
+		if s.ID == "partner" && b.speaker() != "clone" && b.speaker() != "dmitri" && b.speaker() != "roman" {
+			ss[i].Text = strings.ReplaceAll(ss[i].Text, "Понял.", "Понимаю.")
 		}
 		if text := b.Texts[s.ID]; text != "" {
 			ss[i].Text = text
@@ -55,7 +58,11 @@ func (b *Book) clip(id string) ([]byte, error) {
 	}
 	v := b.speaker()
 	if v == "clone" {
-		return os.ReadFile(filepath.Join(b.cloneFolder(), id+".pcm"))
+		data, e := os.ReadFile(filepath.Join(b.cloneFolder(), id+".pcm"))
+		if os.IsNotExist(e) && step(id).Group == "Руководитель" {
+			return prompts.ReadFile("voices/dmitri/" + id + ".pcm")
+		}
+		return data, e
 	}
 	if text := b.Texts[id]; text != "" {
 		return os.ReadFile(cacheName(v, text))
@@ -69,6 +76,10 @@ func (b *Book) lengths() map[string]float64 {
 		if !b.Own[s.ID] && b.speaker() == "clone" {
 			if fi, e := os.Stat(filepath.Join(b.cloneFolder(), s.ID+".pcm")); e == nil {
 				n = fi.Size()
+			} else if os.IsNotExist(e) && s.Group == "Руководитель" {
+				if raw, e := b.clip(s.ID); e == nil {
+					n = int64(len(raw))
+				}
 			}
 		} else if b.Own[s.ID] || b.Texts[s.ID] != "" {
 			path := pathAudio(s.ID)
@@ -102,7 +113,7 @@ func (b *Book) changeText(id, text string) error {
 	if len([]rune(text)) > 220 || !strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Cyrillic, r) }) {
 		return errors.New("Введите текст на русском языке длиной до 220 знаков.")
 	}
-	if (id == "hello" || id == "retail" || id == "home") && !strings.Contains(" "+norm(text)+" ", " ии ") && !strings.Contains(norm(text), "искусственный интеллект") && !strings.Contains(norm(text), "помощник") && !strings.Contains(norm(text), "робот") {
+	if (id == "repeat_call" || id == "director" || id == "hello" || id == "retail" || id == "home") && !strings.Contains(" "+norm(text)+" ", " ии ") && !strings.Contains(norm(text), "искусственный интеллект") && !strings.Contains(norm(text), "помощник") && !strings.Contains(norm(text), "робот") {
 		return errors.New("Уточните в приветствии, что звонит робот или голосовой помощник.")
 	}
 	if text == s.Text {

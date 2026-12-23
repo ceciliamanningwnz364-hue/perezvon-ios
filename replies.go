@@ -63,6 +63,9 @@ func (r Rules) match(text string) string {
 	return ""
 }
 func (r Rules) respond(f Flow, text string) (Flow, Step, *result) {
+	if r.Script == "repeat_call" || r.Script == "director" || f.Business {
+		return r.business(f, text)
+	}
 	next, s := r.next(f, text)
 	if text == "" || s.End != "" || s.ID == "later" || s.ID == "closing" || f.Last == "" {
 		return next, s, nil

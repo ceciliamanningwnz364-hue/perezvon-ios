@@ -1,4 +1,4 @@
-name: NEVA 6.1 Windows x64
+name: NEVA 6.2 Windows x64
 on:
   push:
     branches: [windows-neva]
@@ -38,7 +38,7 @@ jobs:
           go test -run TestPCModels -v -count=1
       - uses: actions/upload-artifact@v4
         with:
-          name: NEVA-6.1-Windows-x64
+          name: NEVA-6.2-Windows-x64
           path: build/NEVA/
           compression-level: 1
           retention-days: 30

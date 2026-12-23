@@ -52,6 +52,18 @@ def speak(text, voice):
     return base64.b64encode(encode(profile(np.asarray(wave.samples),voice))).decode()
 
 
+def topic(q):
+    load()
+    labels = ["slow","false_alarm","cost","devices","rent","dispatch","liability","obstacle","fire_service","compare","unknown"]
+    choices = "1 задержка группы; 2 ложные тревоги; 3 дорого; 4 старые датчики; 5 аренда; 6 время приезда; 7 возмещение ущерба; 8 сомнения; 9 пожарная безопасность; 10 сравнение с подрядчиком; 11 другое или неясно"
+    messages = [
+        {"role":"system","content":"Определи тему ответа клиента. Верни только номер категории. " + choices},
+        {"role":"user","content":f"Охрана: {q['provider']}. Услуга: {q['service']}. Менеджер: {q['previous']} Клиент: {q['text']}"}]
+    out = llm.create_chat_completion(messages=messages, temperature=0, max_tokens=4)
+    code=out["choices"][0]["message"]["content"].strip().rstrip(".")
+    return labels[int(code)-1] if code in {str(n) for n in range(1,12)} else "unknown"
+
+
 def answer(q):
     load()
     messages = [
@@ -73,6 +85,8 @@ def clone(directory):
 
 def handle(q):
     op = q["op"]
+    if op == "topic":
+        return {"Text":topic(q)}
     if op == "match":
         return {"Index":match(q["text"],q["questions"])}
     if op == "load":

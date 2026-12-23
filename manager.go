@@ -128,6 +128,10 @@ func company(s string) string {
 }
 func scriptID(s string) string {
 	switch norm(s) {
+	case "repeat call", "повторный", "повторный звонок":
+		return "repeat_call"
+	case "director", "руководитель", "лпр", "бизнес", "бизнес лпр":
+		return "director"
 	case "магазин", "retail":
 		return "retail"
 	case "жилье", "дом", "квартира", "home":

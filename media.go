@@ -132,12 +132,17 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 	if rules.Script == "retail" {
 		init.Object = "Бизнес"
 	}
-	f, st := rules.next(init, "")
+	if len(clips) == 1 {
+		rules.Script = "hello"
+	}
+	f, st, live := rules.respond(init, "")
 	defer func() {
-		if f.Agreed && out.Status != "Не звонить" && out.Status != "Отказ" {
+		if f.Agreed && out.Status != "Не звонить" && out.Status != "Отказ" && out.Status != "Клиент свяжется сам" {
 			out.Status = "Нужен звонок"
 		}
-		if out.Status == "Нужен звонок" {
+		if f.Business {
+			out.Detail = strings.Trim(strings.Join([]string{out.Detail, f.summary()}, " · "), " ·")
+		} else if out.Status == "Нужен звонок" {
 			notes := append([]string{}, f.Topics...)
 			if f.When != "" {
 				notes = append(notes, "Время со слов клиента — "+f.When)
@@ -147,7 +152,6 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 			out.Detail = strings.Join(notes, " · ")
 		}
 	}()
-	var live *result
 	for {
 		out.Object = f.Object
 		if st.ID == "hello" && len(clips) == 1 {
@@ -162,7 +166,6 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		data := clips[st.ID]
 		if live != nil {
 			data = live.Audio
-
 		}
 		if f.Part != "" {
 			event("Говорит бот", step(f.Part).Title)
@@ -173,7 +176,7 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 			return outcome{Status: "Ошибка", Detail: "Нет записи «" + st.Title + "»."}
 		}
 		leading := 0
-		if st.ID == "hello" {
+		if st.ID == "hello" || st.ID == "director" {
 			leading = 320 * 7
 		}
 		trailing := 0
@@ -203,8 +206,12 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		for n := len(m.frames); n > 0; n-- {
 			<-m.frames
 		}
-		event("Слушает клиента", "")
-		text, got, e := m.listen(ctx, tick.C, quiet, rules.Words, rules.Delay)
+		if st.ID == "hold" {
+			event("Ожидает руководителя", "")
+		} else {
+			event("Слушает клиента", "")
+		}
+		text, got, e := m.listen(ctx, tick.C, quiet, st.ID == "hold", rules.Delay)
 		if ctx.Err() != nil {
 			return out
 		}
@@ -219,7 +226,7 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		} else {
 			event("Ответ", text)
 		}
-		if strings.Contains(text, "автоответчик") || strings.Contains(text, "после сигнала") || strings.Contains(text, "голосовой помощник") || strings.Contains(text, "абонент недоступен") {
+		if strings.Contains(text, "автоответчик") || strings.Contains(text, "после сигнала") || strings.Contains(norm(text), "вас приветствует голосовой помощник") || strings.Contains(text, "абонент недоступен") {
 			return outcome{Status: "Возможен автоответчик"}
 		}
 		f, st, live = rules.respond(f, text)
@@ -228,8 +235,8 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 		}
 	}
 }
-func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte, extra map[string]string, delay int) (string, bool, error) {
-	dec, e := newDecoder(extra)
+func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte, transfer bool, delay int) (string, bool, error) {
+	dec, e := openDecoder()
 	if e != nil {
 		return "", false, e
 	}
@@ -239,10 +246,20 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 	}
 
 	extended := false
+	var greeting string
 	var voiceAt time.Time
 	voiced := 0
-	done := func(a string) (string, bool, error) { return strings.TrimSpace(a), true, dec.err }
-	limit := time.NewTimer(14 * time.Second)
+	done := func(a string) (string, bool, error) {
+		if a == "" {
+			a = greeting
+		}
+		return strings.TrimSpace(a), true, dec.err
+	}
+	wait := 14 * time.Second
+	if transfer {
+		wait = 45 * time.Second
+	}
+	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	got := false
 	for {
@@ -277,8 +294,9 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 					intro := func(s string) bool {
 						return s == "извините" || s == "алло" || s == "здравствуйте" || s == "простите" || s == "добрый день"
 					}
-					if intro(a) && len(strings.Fields(a)) <= 2 {
+					if !transfer && intro(norm(a)) && len(strings.Fields(a)) <= 2 {
 						extended = true
+						greeting = a
 						voiceAt = time.Now()
 						continue
 					}

@@ -451,7 +451,9 @@ func (a *App) act(c command) (any, error) {
 		a.book.Extra[c.ID] = strings.TrimSpace(c.Words)
 		return true, a.book.save()
 	case "simulate":
-		f, s, live := a.book.rules().respond(c.Flow, c.Text)
+		rules := a.book.rules()
+		rules.Script = scriptID(c.ID)
+		f, s, live := rules.respond(c.Flow, c.Text)
 		if live != nil {
 			return map[string]any{"Flow": f, "Step": s, "Live": live}, nil
 		}

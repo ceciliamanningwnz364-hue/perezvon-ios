@@ -458,7 +458,7 @@ async function load() {
   $("warnText").textContent=S.Model
   if(S.Cloned) names.clone="Мой голос";else delete names.clone
   $("deleteVoice").hidden=!S.Cloned
-  if(!initialized){fillSettings();initialized=true}
+  if(!initialized){fillSettings();idx=Math.max(0,S.Steps.findIndex(x=>x.ID==="director"));initialized=true}
   $("dash").innerHTML=[["Заявки",S.People.length,"contacts"],["Звонки",S.Journal.length,"history"],["Интерес",interested().length,"leads"],["Голос",names[S.Voice],"personal"]].map(([label,v,d])=>`<button data-go="${d}"><span>${label} ↗</span><strong>${v}</strong></button>`).join("")
   $("dash").querySelectorAll("button").forEach(el=>el.onclick=guard(()=>go(el.dataset.go)))
   $("nav").innerHTML = Object.entries(tabs)
@@ -703,7 +703,7 @@ async function editor() {
     icon("info") +
     "<span>" +
     esc(
-      s.Group==="Ответ"?"Этот ответ прозвучит перед уточняющим вопросом.":s.End
+      s.Group==="Руководитель"?"Режим «Бизнес · руководитель». Следующий вопрос зависит от уже известных условий и потребностей клиента.":s.Group==="Ответ"?"Этот ответ прозвучит перед уточняющим вопросом.":s.End
         ? "Разговор завершится с результатом «" + s.End + "»."
         : id === "retry"
           ? "При повторном неясном ответе бот попрощается."
@@ -781,9 +781,15 @@ async function reply(text, initial = false) {
   try {
     const { Step: s, Flow: f, Live: live } = await act("simulate", {
       Text: text,
-      Flow: simFlow,
+      Flow: simFlow, ID:$("simMode").value,
     });
     simFlow = f;
+    showExamples(f);
+    $("brief").hidden=!f.Business;
+    if(f.Business){
+      const facts=[["Собеседник",f.Role],["Охрана",f.Provider],["Задача",f.Service],["Объект",f.Object],["Площадь",f.Area],["Канал",f.Channel],["Связаться",f.When]];
+      $("brief").innerHTML="<h3>Что узнали</h3>"+(facts.filter(x=>x[1]).map(([k,v])=>`<p><b>${k}</b> · ${esc(v)}</p>`).join("")||"<p>Уточняем, кто отвечает за охрану.</p>")+(f.Topics||[]).map(t=>`<p>${esc(t)}</p>`).join("")+"<hr>";
+    }
     const box = $("messages");
     if (!initial)
       box.insertAdjacentHTML(
@@ -821,23 +827,27 @@ async function reply(text, initial = false) {
     responding = false;
   }
 }
-for (const t of [
-  "Да, удобно",
-  "Квартиру",
-  "Сколько стоит в Москве?",
- "Как работает сигнализация?",
- "Это дорого",
-  "Уже есть охрана",
-  "Сейчас занят",
-  "Да, хочу",
-  "Нет, спасибо",
-  "Больше не звоните",
-]) {
-  const b = document.createElement("button");
-  b.textContent = t;
-  b.onclick = guard(() => reply(t));
-  $("chips").append(b);
+function showExamples(f){
+  $("chips").replaceChildren();
+  const examples={
+    repeat_call:["Да, удобно","Перезвоните завтра"],continuation:["Пока выбираем","Уже подключили"],
+    director:["Я руководитель","По какому вопросу?","Сейчас передам трубку","Директора нет"],
+    hold:["Алло, здравствуйте","Ещё секундочку"],handoff:["Да, я управляющая","Я директор"],
+    authority:["Решаю сама","Нужно согласовать с учредителем"],
+    security:["Да, уже работаем","Нет, пока ни с кем","Есть только кнопка"],
+    partner:["И то и другое","Только сигнализация","Платим слишком много"],
+    priority:["Группа долго едет","Много ложных тревог","Цена высокая","Всё устраивает"],
+    uncovered:["Ночью","Защита сотрудников днём","Обе услуги"],
+    cost:["Монтаж","Абонентская плата"],place:["Москва, район Сокол"],site:["Кафе"],area:["36 квадратных метров"],
+    channel:["В Телеграм","На почту"],proposal:["Только кнопку","Обе услуги"],quote_ok:["Да, давайте","Нет"],
+    absent:["Завтра после обеда"],followup:["Через неделю","Мы сами перезвоним"],later:["Завтра утром"]
+  };
+  const options=f.Business?(examples[f.Last]||["Да","Нет","Давайте сравним условия"]):["Да, удобно","Квартиру","Сколько стоит в Москве?","Уже есть охрана"];
+  for(const t of [...options,"Пришлите КП на почту","Это дорого","Сейчас занят","Нет, спасибо","Больше не звоните"]){
+    const b=document.createElement("button");b.textContent=t;b.onclick=guard(()=>reply(t));$("chips").append(b);
+  }
 }
+$("simMode").onchange=guard(reset);
 click("reset", reset);
 click("talk", () => record(true));
 click("send", () => {
@@ -1045,7 +1055,7 @@ function callBox(p) {
   let body = `<h3>${esc(tel(n))}</h3><p>${esc([p?.Name,p?.Company].filter(Boolean).join(" · "))}</p>`;
   if (!test)
     body += `<p>${esc(p.Status)} ${esc(p.Date)}</p><p><button id="block" class="link">Добавить в стоп-лист</button></p>`;
-  body+=`<label>Сценарий<select id="variant"><option value="hello">Бизнес</option><option value="retail" ${p?.Script==="retail"?"selected":""}>Магазин</option><option value="home" ${p?.Script==="home"?"selected":""}>Жильё</option></select></label><label>Город или регион<input id="region" value="${esc(p?.City)}" placeholder="Уточнить в разговоре"></label>`
+  body+=`<label>Сценарий<select id="variant"><option value="director">Бизнес · руководитель</option><option value="repeat_call" ${p?.Script==="repeat_call"?"selected":""}>Повторный разговор</option><option value="hello">Обратный звонок по заявке</option><option value="retail" ${p?.Script==="retail"?"selected":""}>Магазин</option><option value="home" ${p?.Script==="home"?"selected":""}>Жильё</option></select></label><label>Город или регион<input id="region" value="${esc(p?.City)}" placeholder="Уточнить в разговоре"></label>`
   if(test)body+=`<label class="agree"><input id="lineOnly" type="checkbox" ${S.Model!=="Готово"||!ready()?"checked disabled":""}>Только проверка линии без диалога</label>`
   if (disabled) {
     modal(
@@ -1254,9 +1264,9 @@ function editAnswer(i){
   editing=i;
   const row=S.Replies?.[i];
   $("replyTitle").textContent=row?"Редактирование ответа":"Новый ответ";
-  $("questions").value=row?.Questions.join("\n")||"";
+  $("replyQuestions").value=row?.Questions.join("\n")||"";
   $("approved").value=row?.Answer||"";
-  $("questions").focus();
+  $("replyQuestions").focus();
 }
 function listAnswers(){
   const rows=S.Replies||[];
@@ -1272,7 +1282,7 @@ function listAnswers(){
 }
 click("newAnswer",()=>editAnswer(-1));
 click("saveAnswer",async()=>{
-  const Questions=$("questions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),Answer=$("approved").value.trim();
+  const Questions=$("replyQuestions").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),Answer=$("approved").value.trim();
   const Replies=[...(S.Replies||[])];
   Replies[editing<0?Replies.length:editing]={Questions,Answer};
   await act("replies",{Replies});await load();editAnswer(-1);listAnswers();

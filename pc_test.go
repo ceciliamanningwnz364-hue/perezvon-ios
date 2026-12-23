@@ -17,6 +17,11 @@ func TestPCModels(t *testing.T) {
 	if err := initModel(); err != nil {
 		t.Fatal(err)
 	}
+	topic, err := requestEngine(map[string]any{"op": "topic", "text": "Слишком долго ждали экипаж", "previous": step("priority").Text, "service": "Тревожная кнопка", "provider": "Есть охрана"}, time.Minute)
+	if err != nil || topic.Text == "" {
+		t.Fatal("topic", err)
+	}
+	t.Log("topic", topic.Text)
 	rul := Rules{Replies: []Reply{{[]string{"сколько стоит установка сигнализации"}, "Сначала уточним объект."}, {[]string{"как быстро приезжает группа"}, "Срок зависит от адреса."}}}
 	if got := rul.match("какая цена монтажа сигнализации"); got != "Сначала уточним объект." {
 		t.Fatal("RuBERT match", got)
