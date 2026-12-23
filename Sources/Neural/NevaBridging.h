@@ -10,6 +10,8 @@
 extern "C" {
 #endif
 
+const char *nevaModuleError(void);
+
 // Legacy RuBERT Tiny2 (optional if model.onnx is present)
 int loadBrain(const char* path);
 int embedPhrase(const int64_t* ids, int count, float* result);

@@ -55,11 +55,41 @@ public struct StatusBadge: View {
 
 @main
 struct NevaApp: App {
-    @StateObject private var vm = NevaViewModel()
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var entered = false
 
     var body: some Scene {
         WindowGroup {
+            if entered {
+                WorkspaceView()
+            } else {
+                VStack(spacing: 20) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 78))
+                        .foregroundColor(NevaTheme.accent)
+                    Text("НЕВА").font(.largeTitle.bold())
+                    Text("6.0.1 · Голосовой менеджер").foregroundColor(.secondary)
+                    Button("Открыть сценарий") { entered = true }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .tint(NevaTheme.primary)
+                    Text("Модели ИИ можно включить после входа.")
+                        .font(.footnote).foregroundColor(.secondary)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(NevaTheme.surface)
+                .preferredColorScheme(.light)
+            }
+        }
+    }
+}
+
+private struct WorkspaceView: View {
+    @StateObject private var vm = NevaViewModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
             ZStack {
                 if let err = vm.startupError {
                     VStack(spacing: 16) {

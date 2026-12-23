@@ -156,6 +156,22 @@ echo "==> Compiling C++17 neural bridges (OpenVoice V2, 494M LLM, GigaAM ASR, Pi
   -c Sources/Neural/llm_and_speech.cpp \
   -o "$D/llm_and_speech.o"
 
+echo "==> Isolate Sherpa and ONNX from Vosk and defer llama loading"
+AI="$D/NevaAI.framework"
+mkdir -p "$AI"
+"$CXX" -target arm64-apple-ios16.4 -isysroot "$SDK" -dynamiclib \
+  -install_name @rpath/NevaAI.framework/NevaAI -Wl,-rpath,@loader_path/.. \
+  "$D/neural.o" "$D/llm_and_speech.o" "$SHERPA_LIB" "$ORT_LIB" \
+  -F "$LLAMA_FW_DIR" -framework llama -framework Foundation -framework Accelerate \
+  -framework Metal -framework MetalKit -framework CoreFoundation -weak_framework CoreML \
+  -framework AVFoundation -framework UIKit -framework CoreGraphics -framework Security \
+  -framework SystemConfiguration -lz -lresolv -lc++ -o "$AI/NevaAI"
+cp "$LLAMA_FW/Info.plist" "$AI/Info.plist"
+plutil -replace CFBundleExecutable -string NevaAI "$AI/Info.plist"
+plutil -replace CFBundleName -string NevaAI "$AI/Info.plist"
+plutil -replace CFBundleIdentifier -string app.neva.voice.manager.ai "$AI/Info.plist"
+"$CXX" -target arm64-apple-ios16.4 -isysroot "$SDK" -O2 -std=c++17 \
+  -I"$V/Headers" -c Sources/Neural/loader.cpp -o "$D/loader.o"
 echo "==> Compiling Swift & SwiftUI app for arm64-apple-ios16.4"
 xcrun --sdk iphoneos swiftc \
   -sdk "$SDK" \
@@ -171,14 +187,7 @@ xcrun --sdk iphoneos swiftc \
   Sources/SIP/*.swift \
   Sources/App/*.swift \
   Sources/UI/*.swift \
-  "$D/neural.o" \
-  "$D/llm_and_speech.o" \
-  "$V/Vosk" \
-  "$SHERPA_LIB" \
-  "$ORT_LIB" \
-  -framework llama \
-  -framework Metal \
-  -framework MetalKit \
+  "$D/loader.o" "$V/Vosk" \
   -framework SwiftUI \
   -framework UIKit \
   -framework Foundation \
@@ -212,6 +221,11 @@ mkdir -p "$APP/Frameworks" "$APP/llm"
 cp "$D/NEVA" "$APP/NEVA"
 chmod 755 "$APP/NEVA"
 cp -R "$LLAMA_FW" "$APP/Frameworks/llama.framework"
+cp -R "$AI" "$APP/Frameworks/"
+if otool -L "$APP/NEVA" | grep -E 'llama.framework|NevaAI.framework'; then
+  echo "Unexpected startup dependency"; exit 1
+fi
+otool -L "$AI/NevaAI"
 
 cat > "$APP/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -237,9 +251,9 @@ cat > "$APP/Info.plist" << 'PLIST'
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>6.0.0</string>
+  <string>6.0.1</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>CFBundleSupportedPlatforms</key>
   <array>
     <string>iPhoneOS</string>

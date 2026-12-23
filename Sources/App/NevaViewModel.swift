@@ -190,8 +190,24 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     public func startAdvancedModels() {
-        guard let s = store, !advancedStarted else { return }
+        guard store != nil, !advancedStarted else { return }
         advancedStarted = true
+        modelStartupQueue.async { [weak self] in
+            let detail = nevaModuleError().map { String(cString: $0) }
+            Task { @MainActor in
+                guard let self else { return }
+                if let detail {
+                    self.advancedStarted = false
+                    self.errorMessage = "Не удалось подключить ИИ. Проверьте подпись NevaAI и llama.\n" + detail
+                } else {
+                    self.loadAdvancedModels()
+                }
+            }
+        }
+    }
+
+    private func loadAdvancedModels() {
+        guard let s = store else { return }
         if modelStatus == "Не загружено" { startVoskLoad() }
         LocalSalesLLM.shared.start(bundleDir: bundleDir) { [weak self] st in
             Task { @MainActor in self?.llmStatus = st }
