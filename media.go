@@ -147,6 +147,7 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 			out.Detail = strings.Join(notes, " · ")
 		}
 	}()
+	var live *result
 	for {
 		out.Object = f.Object
 		if st.ID == "hello" && len(clips) == 1 {
@@ -159,6 +160,10 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 			}
 		}
 		data := clips[st.ID]
+		if live != nil {
+			data = live.Audio
+			st.Title = "Ответ ИИ"
+		}
 		if f.Part != "" {
 			event("Говорит бот", step(f.Part).Title)
 			data = append(append(append([]byte{}, clips[f.Part]...), make([]byte, 1920)...), data...)
@@ -218,6 +223,7 @@ func (m *media) run(ctx context.Context, clips map[string][]byte, rules Rules, e
 			return outcome{Status: "Возможен автоответчик"}
 		}
 		f, st = rules.next(f, text)
+		live = liveReply(text, st, f, rules.Voice)
 	}
 }
 func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte, extra map[string]string, delay int) (string, bool, error) {
@@ -226,32 +232,14 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 		return "", false, e
 	}
 	defer dec.close()
-	free, e := openDecoder()
-	if e != nil {
-		return "", false, e
-	}
-	defer free.close()
 	if delay < 150 {
 		delay = 350
 	}
-	var exact, full string
+
 	extended := false
 	var voiceAt time.Time
 	voiced := 0
-	done := func(a, b string) (string, bool, error) {
-		a = strings.TrimSpace(exact + " " + a)
-		b = strings.TrimSpace(full + " " + b)
-		if strings.Contains(a, "не звон") || strings.Contains(a, "не перезвон") || strings.Contains(a, "не оставля") || strings.Contains(a, "удалите") {
-			return a, true, nil
-		}
-		if b != "" && (strings.Contains(b, "не звон") || strings.Contains(b, "не перезвон") || strings.Contains(b, "не оставля")) {
-			return b, true, nil
-		}
-		if b != "" && (len(strings.Fields(b)) >= 3 || a == "" || strings.Contains(a, "[unk]") || region(b) != "") {
-			return b, true, nil
-		}
-		return a, true, nil
-	}
+	done := func(a string) (string, bool, error) { return strings.TrimSpace(a), true, dec.err }
 	limit := time.NewTimer(14 * time.Second)
 	defer limit.Stop()
 	got := false
@@ -263,7 +251,7 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 			if !got {
 				return "", false, nil
 			}
-			return done(dec.finish(), free.finish())
+			return done(dec.finish())
 		case frame := <-m.frames:
 			got = true
 			var power int64
@@ -274,19 +262,8 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 				voiced += len(frame)
 				voiceAt = time.Now()
 			}
-			a, err := dec.feed(frame)
-			if err != nil {
+			if _, err := dec.feed(frame); err != nil {
 				return "", got, err
-			}
-			b, err := free.feed(frame)
-			if err != nil {
-				return "", got, err
-			}
-			if a != "" {
-				exact += " " + a
-			}
-			if b != "" {
-				full += " " + b
 			}
 		case <-ticks:
 			if m.send(quiet, false) != nil {
@@ -294,18 +271,18 @@ func (m *media) listen(ctx context.Context, ticks <-chan time.Time, quiet []byte
 			}
 			if voiced >= 480 && time.Since(voiceAt) >= time.Duration(delay)*time.Millisecond {
 				if !extended {
-					a, b := dec.finish(), free.finish()
+					a := dec.finish()
 					intro := func(s string) bool {
 						return s == "извините" || s == "алло" || s == "здравствуйте" || s == "простите" || s == "добрый день"
 					}
-					if (intro(a) || intro(b)) && len(strings.Fields(a)) <= 2 && len(strings.Fields(b)) <= 2 {
+					if intro(a) && len(strings.Fields(a)) <= 2 {
 						extended = true
 						voiceAt = time.Now()
 						continue
 					}
-					return done(a, b)
+					return done(a)
 				}
-				return done(dec.finish(), free.finish())
+				return done(dec.finish())
 			}
 		}
 	}

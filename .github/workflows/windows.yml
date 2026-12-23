@@ -1,0 +1,43 @@
+name: NEVA 6.0 Windows x64
+on:
+  push:
+    branches: [windows-neva]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ui
+            voices
+            pc
+            Notices
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: build/cache
+          key: neva-pc-models-1
+      - run: go test -v ./...
+      - run: go build -trimpath -ldflags="-s -w" -o build/NEVA/NEVA.exe .
+      - run: python pc/package.py
+      - name: Test local inference on Windows
+        run: |
+          $env:NEVA_PC_TEST=(Resolve-Path build/NEVA).Path
+          go test -run TestPCModels -v -count=1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEVA-6.0-Windows-x64
+          path: build/NEVA/
+          compression-level: 1
+          retention-days: 30

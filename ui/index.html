@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>НЕВА · iPhone</title>
+    <title>НЕВА 6.0 · Windows</title>
     <link rel="icon" href="/logo.svg" />
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
@@ -11,7 +11,7 @@
   <body>
     <aside>
       <div class="brand">
-        <img src="/logo.svg" width="38" alt="" /><b>НЕВА</b><small>3.0</small>
+        <img src="/logo.svg" width="38" alt="" /><b>НЕВА</b><small>6.0</small>
       </div>
       <div class="small caps">Рабочее место</div>
       <nav id="nav"></nav>
@@ -20,7 +20,7 @@
           <strong
             ><i class="led"></i><span id="model">Загрузка модели</span></strong
           >
-          <div>Распознавание на iPhone</div>
+          <div>Локально · Windows x64</div>
         </div>
         <button id="leave" data-icon="exit">Выйти</button>
       </div>
@@ -36,9 +36,9 @@
         </button>
       </header>
       <div id="workspace">
-      <div id="warning" class="card padded" hidden><span id="warnText"></span> <button class="border" id="retryModel">Повторить загрузку</button></div>
+      <div id="warning" class="card padded" hidden><span id="warnText"></span> <button class="border" id="retryModel">Включить ИИ</button></div>
       <section id="personal" hidden>
-      <div class="intro"><div><h1>Мой менеджер</h1><p>Настройте манеру разговора и голос. Записи обрабатываются на этом iPhone.</p></div></div>
+      <div class="intro"><div><h1>Мой менеджер</h1><p>Настройте манеру разговора и голос. Записи обрабатываются на этом ПК.</p></div></div>
       <div class="simGrid">
       <div>
       <article class="card padded"><h3>Тембр по записи</h3><span class="badge" id="brain"></span>
@@ -305,7 +305,7 @@
             <div>
               <h1>Телефония</h1>
               <p>
-                Подключите SIP-линию Mango. Во время звонка оставьте приложение открытым и не блокируйте iPhone.
+                Подключите SIP-линию Mango. Во время звонка оставьте приложение открытым и не переводите ПК в спящий режим.
               </p>
             </div>
           </div>
@@ -391,7 +391,7 @@
       <p class="hint">Пауза задаёт порог тишины. Распознавание и сеть добавляют время. Следующий вызов всегда нужно подтвердить вручную.</p></article><div class="note">
                 <b>Локальный режим</b>
                 <p>
-                  Распознавание работает на iPhone без API и подписки. Речь
+                  Распознавание работает на ПК без API и подписки. Речь
                   клиента не сохраняется в аудиофайл. Звонок проходит через
                   Mango по SIP/UDP и RTP без шифрования.
                 </p>

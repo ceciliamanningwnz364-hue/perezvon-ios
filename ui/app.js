@@ -45,10 +45,10 @@ document
   .querySelectorAll("[data-icon]")
   .forEach((el) => el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)));
 if (location.hash) {
-  sessionStorage.key = location.hash.slice(1);
+  sessionStorage.setItem("nevaKey",location.hash.slice(1));
   history.replaceState(null, "", "/");
 }
-const key = sessionStorage.key || "";
+const key = sessionStorage.getItem("nevaKey") || "";
 let S,
   page = "script",
   idx = 0,
@@ -154,7 +154,7 @@ click("editText", () => {
   const s = S.Steps[idx];
   confirmBox(
     s.Title,
-    `<p>Измените реплику. Для изменённых фраз используется русский системный голос iPhone с разными настройками высоты и темпа.</p><label>Что скажет помощник<textarea rows="5" maxlength="220" id="newText">${esc(s.Text)}</textarea></label><div class="row"><button id="defaultText" class="link">Исходный текст</button><span id="charCount" class="muted"></span></div><p class="hint">${s.ID === "hello" ? "Представьте помощника и компанию. " : ""}Сохраните смысл вопроса, чтобы ответы вели в нужные ветки.${S.Own[s.ID] ? " Своя запись будет отключена." : ""}</p>`,
+    `<p>Измените реплику. Для изменённых фраз используется нейросетевой синтез речи Piper на вашем ПК.</p><label>Что скажет помощник<textarea rows="5" maxlength="220" id="newText">${esc(s.Text)}</textarea></label><div class="row"><button id="defaultText" class="link">Исходный текст</button><span id="charCount" class="muted"></span></div><p class="hint">${s.ID === "hello" ? "Представьте помощника и компанию. " : ""}Сохраните смысл вопроса, чтобы ответы вели в нужные ветки.${S.Own[s.ID] ? " Своя запись будет отключена." : ""}</p>`,
     "Озвучить и сохранить",
     async () => {
       const btn = $("ok");
@@ -441,17 +441,17 @@ async function load() {
   S = await request("state");
   const ok = S.Model === "Готово";
   $("model").textContent = ok
-    ? "Vosk готов"
+    ? "GigaAM готов"
     : S.Model === "Загрузка"
       ? "Загрузка модели"
-      : "Нет модели";
+      : "ИИ выключен";
   $("model").title = S.Model;
-  $("speechStatus").textContent=ok?"Речь готова":S.Model==="Загрузка"?"Загрузка…":"Нет модели";
+  $("speechStatus").textContent=ok?"Речь готова":S.Model==="Загрузка"?"Загрузка…":"ИИ выключен";
   $("speechStatus").onclick=guard(()=>go("personal"))
   document.querySelector(".led").classList.toggle("ok", ok);
   clearTimeout(modelTimer)
-  if (S.Model === "Загрузка"||S.Brain===1||S.Brain===0) modelTimer=setTimeout(guard(load), 1000)
-  $("brain").textContent=S.Brain===2?"Нейросеть RuBERT готова":S.Brain===-1?"Базовый режим · RuBERT не загружен":"Загрузка RuBERT";
+  if (S.Model === "Загрузка"||S.Brain===1) modelTimer=setTimeout(guard(load), 1000)
+  $("brain").textContent=S.Brain===2?"Vikhr + GigaAM готовы":S.Brain===-1?"ИИ остановлен":S.Brain===1?"Загрузка ИИ":"Режим сценария";
   $("warning").hidden=ok||S.Model==="Загрузка"
   $("warnText").textContent=S.Model
   if(S.Cloned) names.clone="Мой голос";else delete names.clone
@@ -504,11 +504,11 @@ click("backScript", () => go("script"));
 click("leave", () =>
   confirmBox(
     "Выйти из программы?",
-    "<p>Записи и заявки сохранятся на iPhone. Подключение SIP и пароль будут удалены из этой сессии.</p>",
+    "<p>Записи и заявки сохранятся на ПК. Подключение SIP и пароль будут удалены из этой сессии.</p>",
     "Выйти",
     async () => {
       await act("exit");
-      sessionStorage.removeItem("key");
+      sessionStorage.removeItem("nevaKey");
       closeBox();
       document.body.innerHTML =
         '<main style="padding:80px"><h2>Программа закрыта</h2>Эту вкладку можно закрыть.</main>';
@@ -609,7 +609,7 @@ async function process(blob, sim) {
       S.Own[id] = true;
       $("messages").replaceChildren();
       await editor();
-      toast("Запись сохранена на iPhone.");
+      toast("Запись сохранена на ПК.");
     }
   } finally {
     busy = false;
@@ -774,7 +774,7 @@ async function reply(text, initial = false) {
   responding = true;
   stopAudio();
   try {
-    const { Step: s, Flow: f } = await act("simulate", {
+    const { Step: s, Flow: f, Live: live } = await act("simulate", {
       Text: text,
       Flow: simFlow,
     });
@@ -787,7 +787,7 @@ async function reply(text, initial = false) {
       );
     box.insertAdjacentHTML(
       "beforeend",
-      `<div class="bubble"><b>НЕВА · ${esc(s.Title)} ${S.Sizes[s.ID] ? '<button class="link" title="Воспроизвести">' + icon("play") + "</button>" : ""}</b>${esc(s.Text)}</div>`,
+      `<div class="bubble"><b>НЕВА · ${esc(s.Title)} ${(live || S.Sizes[s.ID]) ? '<button class="link" title="Воспроизвести">' + icon("play") + "</button>" : ""}</b>${esc(s.Text)}</div>`,
     );
     ended = !!s.End;
     if (ended)
@@ -801,10 +801,10 @@ async function reply(text, initial = false) {
     document
       .querySelectorAll("#chips button")
       .forEach((b) => (b.disabled = ended));
-    if (S.Sizes[s.ID]) {
+    if (live || S.Sizes[s.ID]) {
       const btn = box.querySelector(".bubble:last-of-type button");
       const listen = guard(async () => {
-        let raw = await request("audio?id=" + s.ID, undefined, true);
+        let raw = live ? Uint8Array.from(atob(live.Audio), c => c.charCodeAt(0)).buffer : await request("audio?id=" + s.ID, undefined, true);
         if(f.Part){let pre=await request("audio?id="+f.Part,undefined,true);let joined=new Uint8Array(pre.byteLength+1920+raw.byteLength);joined.set(new Uint8Array(pre));joined.set(new Uint8Array(raw),pre.byteLength+1920);raw=joined.buffer}
         if (page === "sim" && !recording) await play(raw);
       });
@@ -893,7 +893,7 @@ click("import", importer);
 click("clear", () =>
   confirmBox(
     "Очистить заявки и журнал?",
-    "<p>Все заявки и история звонков будут удалены с этого iPhone. Сначала скачайте отчёт, если он нужен. Стоп-лист, голос и словарь сохранятся.</p>",
+    "<p>Все заявки и история звонков будут удалены с этого ПК. Сначала скачайте отчёт, если он нужен. Стоп-лист, голос и словарь сохранятся.</p>",
     "Очистить",
     async () => {
       await act("clear");
@@ -1028,7 +1028,7 @@ function callBox(p) {
   if(test)body+=`<label class="agree"><input id="lineOnly" type="checkbox" ${S.Model!=="Готово"||!ready()?"checked disabled":""}>Только проверка линии без диалога</label>`
   if (disabled) {
     modal(
-      `<h2>${name}</h2>${body}<p>${!enough && S.Model!=="Готово"?"Сначала дождитесь загрузки Vosk или повторите загрузку.":!enough ? "Восстановите недостающую реплику через «Изменить текст»." : "Сначала заполните данные SIP."}</p><div class="actions"><button id="cancel" class="border">Закрыть</button><button id="fix" class="dark">${enough ? "Телефония" : "К сценарию"}</button></div>`,
+      `<h2>${name}</h2>${body}<p>${!enough && S.Model!=="Готово"?"Сначала дождитесь загрузки GigaAM или повторите загрузку.":!enough ? "Восстановите недостающую реплику через «Изменить текст»." : "Сначала заполните данные SIP."}</p><div class="actions"><button id="cancel" class="border">Закрыть</button><button id="fix" class="dark">${enough ? "Телефония" : "К сценарию"}</button></div>`,
     );
     click("cancel", closeBox);
     click("fix", () => {
@@ -1148,7 +1148,7 @@ click("cloneVoice",async()=>{
  const raw=await pcm(file,22050,30)
  if(raw.byteLength<220500)throw Error("Нужны хотя бы 5 секунд голоса.")
  busy=true;$("cloneVoice").disabled=true
- const t=Date.now(),tick=setInterval(()=>{$("voiceInfo").textContent="Готовлю реплики на iPhone. Прошло "+clock(Math.floor((Date.now()-t)/1000))+". Оставьте окно открытым."},500)
+ const t=Date.now(),tick=setInterval(()=>{$("voiceInfo").textContent="Готовлю реплики на ПК. Прошло "+clock(Math.floor((Date.now()-t)/1000))+". Оставьте окно открытым."},500)
  try{
  await request("clone?own=yes",raw)
  await load();$("reference").value="";$("mine").checked=false

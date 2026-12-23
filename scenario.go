@@ -90,14 +90,14 @@ func norm(s string) string {
 }
 
 type Rules struct {
-	Words, Routes map[string]string
-	Delay         int
-	City, Script  string
-	Style         int
+	Words, Routes       map[string]string
+	Delay               int
+	City, Script, Voice string
+	Style               int
 }
 
 func (b *Book) rules() Rules {
-	return Rules{Words: b.Extra, Routes: b.Routes, Delay: b.settings().Delay, Style: b.settings().Style}
+	return Rules{Voice: b.speaker(), Words: b.Extra, Routes: b.Routes, Delay: b.settings().Delay, Style: b.settings().Style}
 }
 func next(f Flow, input string, extra map[string]string) (Flow, Step) {
 	return Rules{Words: extra, Style: 1}.next(f, input)

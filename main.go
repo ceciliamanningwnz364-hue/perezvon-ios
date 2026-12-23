@@ -53,14 +53,14 @@ type command struct {
 }
 
 func pathAudio(id string) string { return "data/" + id + ".pcm" }
-func main()                      {}
+func main()                      { desktop() }
 
 var root string
 var ready = make(chan string, 1)
 
 // Caller has exclusive access to App or holds its lock.
 func (a *App) loadModel() {
-	if a.model == "Загрузка" || a.model == "Готово" {
+	if a.model == "Загрузка" || (a.model == "Готово" && brain.Load() == 2) {
 		return
 	}
 	a.model = "Загрузка"
@@ -100,10 +100,7 @@ func run() error {
 		return err
 	}
 	app := &App{book: book, exit: make(chan struct{}, 1)}
-	app.loadModel()
-	brainCtx, stopBrain := context.WithCancel(context.Background())
-	defer stopBrain()
-	go startBrain(brainCtx)
+	app.model = "Режим сценария. Для распознавания речи и свободных ответов включите ИИ."
 	key := make([]byte, 24)
 	rand.Read(key)
 	token := hex.EncodeToString(key)
@@ -167,6 +164,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	active := a.activity.Active
 	switch r.Method + " " + r.URL.Path {
 	case "GET /state":
+		if a.model == "Готово" && brain.Load() < 0 {
+			a.model = "Модуль ИИ остановлен."
+		}
 		return map[string]any{"Brain": brain.Load(), "Cloned": a.book.cloneFolder() != "", "Settings": a.book.settings(), "Steps": a.book.script(), "Defaults": scenario, "Voice": a.book.speaker(), "Own": a.book.Own, "Branches": a.book.rules().branches(), "People": a.book.People, "Journal": a.book.Journal, "Extra": a.book.Extra, "Blocked": len(a.book.Excluded), "Sizes": a.book.lengths(), "Model": a.model, "Activity": a.status()}, nil
 	case "GET /activity":
 		return a.status(), nil
@@ -254,6 +254,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			}
 			if s := d.finish(); s != "" {
 				words = append(words, s)
+			}
+			if d.err != nil {
+				return nil, d.err
 			}
 			txt := strings.Join(words, " ")
 			_, st := a.book.rules().next(Flow{Last: "hello"}, txt)
@@ -391,7 +394,12 @@ func (a *App) act(c command) (any, error) {
 				}
 			}
 		}
-		return map[string]any{"Flow": f, "Step": s}, nil
+		live := liveReply(c.Text, s, f, a.book.speaker())
+		if live != nil {
+			s.Text = live.Text
+			s.Title = "Ответ ИИ"
+		}
+		return map[string]any{"Flow": f, "Step": s, "Live": live}, nil
 	case "clear":
 		prior, history := a.book.People, a.book.Journal
 		a.book.People = []Person{}
