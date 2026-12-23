@@ -182,7 +182,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
             loadWaveformForSelectedStep()
             startVoskLoad()
 
-            // Boot NEVA 6.0 Ultra on-device neural engines in parallel
+            // Boot NEVA 6.0 Ultra on-device neural engines on the shared serial queue
             LocalSalesLLM.shared.start(bundleDir: bundleDir) { [weak self] st in
                 Task { @MainActor in self?.llmStatus = st }
             }
@@ -222,7 +222,7 @@ public final class NevaViewModel: NSObject, ObservableObject, AVAudioPlayerDeleg
         if modelStatus == "Готово" { return }
         modelStatus = "Загрузка"
         let bDir = bundleDir
-        DispatchQueue.global(qos: .userInitiated).async {
+        modelStartupQueue.async {
             do {
                 try VoskEngine.shared.loadModel(bundleDir: bDir)
                 Task { @MainActor in self.modelStatus = "Готово" }

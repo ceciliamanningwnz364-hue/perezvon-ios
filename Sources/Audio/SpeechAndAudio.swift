@@ -3,6 +3,10 @@ import AVFoundation
 import CoreGraphics
 import Speech
 
+// Keep temporary allocations from the five startup loaders from overlapping.
+let modelStartupQueue = DispatchQueue(label: "neva.models.startup", qos: .userInitiated,
+                                      autoreleaseFrequency: .workItem)
+
 // MARK: - Vosk Offline Russian Speech Recognition (Expanded 400+ Security & Sales Vocabulary)
 
 public final class VoskDecoder {
@@ -528,7 +532,7 @@ public final class GigaAMRecognizer: @unchecked Sendable {
         onStatusChange(1)
 
         let dir = bundleDir.appendingPathComponent("gigaam", isDirectory: true)
-        DispatchQueue.global(qos: .userInitiated).async {
+        modelStartupQueue.async {
             let modelFile = dir.appendingPathComponent("model.int8.onnx")
             guard FileManager.default.fileExists(atPath: modelFile.path) else {
                 self.setStatus(-1, onStatusChange)
@@ -599,7 +603,7 @@ public final class LocalSalesLLM: @unchecked Sendable {
         onStatusChange(1)
 
         let modelURL = bundleDir.appendingPathComponent("llm/vikhr-0.5b-q4_k_m.gguf")
-        DispatchQueue.global(qos: .userInitiated).async {
+        modelStartupQueue.async {
             guard FileManager.default.fileExists(atPath: modelURL.path) else {
                 self.setStatus(-1, onStatusChange)
                 return
@@ -663,7 +667,7 @@ public final class NeuralRussianTTS: @unchecked Sendable {
         onStatusChange(1)
 
         let ttsDir = bundleDir.appendingPathComponent("tts", isDirectory: true)
-        DispatchQueue.global(qos: .userInitiated).async {
+        modelStartupQueue.async {
             let espeak = ttsDir.appendingPathComponent("espeak-ng-data", isDirectory: true)
             guard FileManager.default.fileExists(atPath: espeak.path) else {
                 self.setStatus(-1, onStatusChange)
@@ -830,7 +834,7 @@ public final class SemanticBrain {
         lock.unlock()
         onStatusChange(1)
 
-        DispatchQueue.global(qos: .utility).async {
+        modelStartupQueue.async {
             let vocabURL = bundleDir.appendingPathComponent("vocab.txt")
             let examplesURL = bundleDir.appendingPathComponent("examples.json")
             guard let vocabText = try? String(contentsOf: vocabURL, encoding: .utf8),

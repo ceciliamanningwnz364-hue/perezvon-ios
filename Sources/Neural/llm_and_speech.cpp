@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -28,7 +29,7 @@ llama_model* g_llmModel = nullptr;
 llama_context* g_llmCtx = nullptr;
 }
 
-extern "C" int loadSalesLLM(const char* modelPath) {
+extern "C" int loadSalesLLM(const char* modelPath) try {
     if (!modelPath || !modelPath[0]) return 0;
     std::lock_guard<std::mutex> lock(g_llmMutex);
     if (g_llmModel && g_llmCtx) return 1;
@@ -44,7 +45,8 @@ extern "C" int loadSalesLLM(const char* modelPath) {
     // and keep peak RAM low (~430 MB total for 0.5B Q4_K_M).
     mparams.n_gpu_layers = 0;
 
-    llama_model* model = llama_model_load_from_file(modelPath, mparams);
+    std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
+        llama_model_load_from_file(modelPath, mparams), llama_model_free);
     if (!model) return 0;
 
     llama_context_params cparams = llama_context_default_params();
@@ -54,15 +56,17 @@ extern "C" int loadSalesLLM(const char* modelPath) {
     cparams.n_threads = 4;
     cparams.n_threads_batch = 4;
 
-    llama_context* ctx = llama_init_from_model(model, cparams);
+    llama_context* ctx = llama_init_from_model(model.get(), cparams);
     if (!ctx) {
-        llama_model_free(model);
         return 0;
     }
 
-    g_llmModel = model;
+    g_llmModel = model.release();
     g_llmCtx = ctx;
     return 1;
+} catch (...) {
+    // Swift treats zero as a failed load and can use the fallback engine.
+    return 0;
 }
 
 extern "C" int isSalesLLMReady(void) {
@@ -218,7 +222,7 @@ std::mutex g_asrMutex;
 const SherpaOnnxOfflineRecognizer* g_gigaRecognizer = nullptr;
 }
 
-extern "C" int loadGigaAM(const char* gigaamDir) {
+extern "C" int loadGigaAM(const char* gigaamDir) try {
     if (!gigaamDir || !gigaamDir[0]) return 0;
     std::lock_guard<std::mutex> lock(g_asrMutex);
     if (g_gigaRecognizer) return 1;
@@ -241,6 +245,9 @@ extern "C" int loadGigaAM(const char* gigaamDir) {
 
     g_gigaRecognizer = SherpaOnnxCreateOfflineRecognizer(&cfg);
     return g_gigaRecognizer ? 1 : 0;
+} catch (...) {
+    // Swift treats zero as a failed load and can use the fallback engine.
+    return 0;
 }
 
 extern "C" int isGigaAMReady(void) {
@@ -309,7 +316,7 @@ const SherpaOnnxOfflineTts* g_neuralTTS = nullptr;
 std::string g_loadedVoice;
 }
 
-extern "C" int loadNeuralTTS(const char* ttsRootDir, const char* voiceName) {
+extern "C" int loadNeuralTTS(const char* ttsRootDir, const char* voiceName) try {
     if (!ttsRootDir || !ttsRootDir[0] || !voiceName || !voiceName[0]) return 0;
     std::lock_guard<std::mutex> lock(g_ttsMutex);
 
@@ -354,6 +361,9 @@ extern "C" int loadNeuralTTS(const char* ttsRootDir, const char* voiceName) {
     if (!g_neuralTTS) return 0;
     g_loadedVoice = voice;
     return 1;
+} catch (...) {
+    // Swift treats zero as a failed load and can use the fallback engine.
+    return 0;
 }
 
 extern "C" int isNeuralTTSReady(void) {
